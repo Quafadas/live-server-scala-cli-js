@@ -39,14 +39,16 @@ trait ScalaJsWebAppModule extends InMemoryFastLinkHashScalaJSModule with ScalaJs
     * The returned [[LiveServerConfig]] serves an `index.html` generated from the latest hashed linker report and reads
     * JS assets from the in-memory hashed output map instead of a directory on disk.
     */
-  override def lcs = Task.Worker {
+  override def lcs: Task[LiveServerConfig] = Task.Anon {
     super.lcs().copy(inMemoryFiles = Some(hashedOutputFiles))
   }
 
   /** Assemble a static site directory from the production-style linker output.
     *
     * This task runs [[fullLinkJS]], renders an `index.html` whose module script tags point at the hashed filenames in
-    * the linker report, copies every linked artifact into `Task.dest`, and merges `assetsDir` when it exists.
+    * the linker report, copies every linked artifact into `Task.dest`, and merges `assetsDir` when it exists. When
+    * `assetsDir` has its own `index.html`, that is the page instead, with references to the linked modules pointed at
+    * their hashed names (see [[userPageHtml]]); the live-reload script is not added.
     *
     * The result is suitable for deployment to any static file host or for local verification with the command from
     * [[serveCommand]].
@@ -54,12 +56,15 @@ trait ScalaJsWebAppModule extends InMemoryFastLinkHashScalaJSModule with ScalaJs
   def assembleSite = Task {
     val report = fullLinkJS()
     val minifiedDir = report.dest.path
-    val doc = fullDocHtml(indexHtmlHead(), bodyHtmlFromReport(report))
+    val doc = userIndexHtml() match
+      case Some(page) => userPageHtml(os.read(page.path), report)
+      case None       => fullDocHtml(indexHtmlHead(), bodyHtmlFromReport(report))
 
-    os.write(Task.dest / "index.html", doc)
     os.list(minifiedDir).foreach(f => os.copy(f, Task.dest / f.last, replaceExisting = true))
-    if os.exists(assetsDir) then os.copy(assets().path, Task.dest, mergeFolders = true)
+    if os.exists(assetsDir) then os.copy(assets().path, Task.dest, mergeFolders = true, replaceExisting = true)
     end if
+    // After the assets, so the page wins over an `index.html` among them
+    os.write.over(Task.dest / "index.html", doc)
     PathRef(Task.dest)
   }
 

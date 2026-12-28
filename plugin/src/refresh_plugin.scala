@@ -81,10 +81,15 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
       .toSeq
   end scalaJSImportMap
 
+  /** Packages the linker splits into one module per class (`SmallModulesFor`), so an edit relinks little. With none,
+    * the default, the output is `FewestModules`: the linker rejects `SmallModulesFor` without a package.
+    */
   def smallModulesFor = Task(Seq.empty[String])
 
   override def moduleSplitStyle: Simple[ModuleSplitStyle] = Task {
-    ModuleSplitStyle.SmallModulesFor(smallModulesFor()*)
+    val packages = smallModulesFor()
+    if packages.isEmpty then ModuleSplitStyle.FewestModules else ModuleSplitStyle.SmallModulesFor(packages*)
+    end if
   }
 
   /** DOM id of the root node your application will mount into. */
@@ -162,9 +167,50 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
         |""".stripMargin)
     ).render
 
-  /** Materialise the generated `index.html` into this task's destination directory. */
+  /** Your own page, `index.html` in [[assetsDir]], when there is one. It is served in place of the generated page; see
+    * [[userPageHtml]] for what is changed in it.
+    */
+  def userIndexHtml: Simple[Option[PathRef]] = Task {
+    val page = assets().path / "index.html"
+    Option.when(os.isFile(page))(PathRef(page))
+  }
+
+  /** Prepare a user supplied `index.html` to be served with the output in `report`.
+    *
+    *   - Script and link references to a linked module by its unhashed name (`src="main.js"`, `"./main.js"` or
+    *     `"/main.js"`) are pointed at its content-hashed name, if it has one.
+    *   - When the modules import each other through an import map (in-memory hashing), the map is added straight after
+    *     `<head>`, unless the page already has one.
+    *   - With `includeRefresh`, the live-reload script is added before `</body>`, unless the page already listens on
+    *     `/refresh/v1/sse` itself.
+    *
+    * Everything else is served exactly as written.
+    */
+  def userPageHtml(page: String, report: Report, basePath: String = "./", includeRefresh: Boolean = false): String =
+    val importMapPath = report.dest.path / InMemoryFastLinkHashScalaJSModule.importMapFile
+    val importMap =
+      if os.exists(importMapPath) then upickle.default.read[Map[String, String]](os.read(importMapPath))
+      else Map.empty[String, String]
+    val hashedNames = importMap ++ report
+      .publicModules
+      .map(m => FileBasedContentHashScalaJSModule.stripContentHash(m.jsFileName) -> m.jsFileName)
+    val withModules = ScalaJsRefreshModule.rewriteModuleReferences(page, hashedNames.filter(_ != _))
+    val withImportMap =
+      if importMap.isEmpty || page.contains("importmap") then withModules
+      else ScalaJsRefreshModule.insertAfterHeadOpen(withModules, importMapScript(importMap, basePath))
+    if includeRefresh && !page.contains("/refresh/v1/sse") then
+      ScalaJsRefreshModule.insertBeforeBodyClose(withImportMap, refreshScript)
+    else withImportMap
+    end if
+  end userPageHtml
+
+  /** Materialise `index.html` into this task's destination directory: [[userIndexHtml]] prepared by [[userPageHtml]]
+    * when there is one, otherwise a page generated from [[indexHtmlHead]] and [[indexHtmlBody]].
+    */
   def indexHtml = Task {
-    val doc = fullDocHtml(indexHtmlHead(), indexHtmlBody())
+    val doc = userIndexHtml() match
+      case Some(page) => userPageHtml(os.read(page.path), fastLinkJS(), includeRefresh = true)
+      case None       => fullDocHtml(indexHtmlHead(), indexHtmlBody())
     os.write.over(Task.dest / "index.html", doc)
     PathRef(Task.dest / "index.html")
   }
@@ -182,7 +228,7 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
   /** Whether LESS assets should auto-refresh in the browser without a full page reload. */
   def stylesAutoRefresh = Task(false)
 
-  /** Asset source rooted at [[assetsDir]]. */
+  /** Asset source rooted at [[assetsDir]]. An `index.html` in it is used as the page: see [[userIndexHtml]]. */
   def assets = Task.Source {
     assetsDir
   }
@@ -220,6 +266,11 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
     if serverLog() then Some(PathRef(Task.dest / "sjsls.log")) else None
   }
 
+  /** Path prefix of client-side (SPA) routes, e.g. `Some("/app")`. The server answers any request under it with
+    * `index.html`, so a deep link or a reload on a client route works.
+    */
+  def clientRoutesPrefix: Simple[Option[String]] = Task(None)
+
   /** Whether the server should kill any process already listening on [[port]] before it starts. */
   def dezombify = Task {
     true
@@ -249,9 +300,8 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
     */
   def siteGen = Task {
     val linkReport = pulseOnRefresh()
-    os.copy.over(indexHtml().path, Task.dest / "index.html")
     if os.exists(assetsDir) then
-      os.copy(assets().path, Task.dest, mergeFolders = true)
+      os.copy(assets().path, Task.dest, mergeFolders = true, replaceExisting = true)
       // Publish CSS asset paths for hot reload
       val cssPaths = os
         .walk(Task.dest)
@@ -264,6 +314,8 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
           updateAsset.publish1(p).unsafeRunSync()
       }
     end if
+    // After the assets, so the page wins over an `index.html` among them
+    os.copy.over(indexHtml().path, Task.dest / "index.html")
     if refreshPending.getAndSet(false) then
       Task.log.debug("publish update")
       updateServer.publish1(()).unsafeRunSync()
@@ -279,13 +331,18 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
   //   (Task.dest.toString(), path.toString())
   // }
 
-  /** Build the live-server configuration used by [[serve]]. */
-  def lcs = Task.Worker {
+  /** Build the live-server configuration used by [[serve]].
+    *
+    * An anonymous task rather than a cached one: the configuration holds the refresh topics, which can't be serialised,
+    * and only [[serve]] uses it.
+    */
+  def lcs: Task[LiveServerConfig] = Task.Anon {
     val (site, js) = siteGen()
     Task.log.info("Gen lsc")
     LiveServerConfig(
       baseDir = None,
       outDir = Some(js),
+      clientRoutingPrefix = clientRoutesPrefix(),
       port =
         com.comcast.ip4s.Port.fromInt(port()).getOrElse(throw new IllegalArgumentException(s"invalid port: ${port()}")),
       host = Host.fromString(host()).getOrElse(throw new IllegalArgumentException(s"invalid host: ${host()}")),
@@ -331,4 +388,32 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
       release.unsafeRunSync()
     end close
   end RefreshServer
+end ScalaJsRefreshModule
+
+object ScalaJsRefreshModule:
+
+  /** Point `src`/`href` references to the modules in `renames` (original name -> new name) at their new names. */
+  def rewriteModuleReferences(html: String, renames: Map[String, String]): String =
+    renames.foldLeft(html) {
+      case (acc, (original, renamed)) =>
+        val reference =
+          ("""((?:src|href)\s*=\s*["'])((?:\.?/)?)""" + java.util.regex.Pattern.quote(original) + """(["'])""").r
+        reference.replaceAllIn(
+          acc,
+          m => java.util.regex.Matcher.quoteReplacement(m.group(1) + m.group(2) + renamed + m.group(3))
+        )
+    }
+
+  /** Insert `fragment` straight after the opening `<head>` tag, or at the start when there isn't one. */
+  def insertAfterHeadOpen(html: String, fragment: String): String =
+    "(?i)<head(\\s[^>]*)?>".r.findFirstMatchIn(html) match
+      case Some(m) => html.patch(m.end, fragment, 0)
+      case None    => fragment + html
+
+  /** Insert `fragment` before the closing `</body>` tag, or at the end when there isn't one. */
+  def insertBeforeBodyClose(html: String, fragment: String): String =
+    val close = html.toLowerCase.lastIndexOf("</body>")
+    if close < 0 then html + fragment else html.patch(close, fragment, 0)
+    end if
+  end insertBeforeBodyClose
 end ScalaJsRefreshModule
