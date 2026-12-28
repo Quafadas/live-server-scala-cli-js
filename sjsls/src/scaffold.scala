@@ -19,7 +19,7 @@ private[sjsls] val projectScala: String =
   """|//> using scala 3.8.3
      |//> using platform js
      |
-     |//> using jsVersion 1.21.0
+     |//> using jsVersion 1.23.0
      |
      |//> using dep org.scala-js::scalajs-dom::2.8.1
      |//> using dep com.raquo::laminar::17.2.1
