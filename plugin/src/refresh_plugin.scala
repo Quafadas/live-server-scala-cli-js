@@ -19,7 +19,7 @@ import mill.scalajslib.api.ESModuleImportMapping
 import mill.scalajslib.api.ModuleKind
 import mill.scalajslib.api.ModuleSplitStyle
 import mill.scalajslib.api.Report
-import mill.scalajslib.config.ScalaJSConfigModule
+import mill.scalajslib.config.SjslsScalaJSConfigModule
 
 /** Base Mill plugin trait for Scala.js applications served by sjsls during development.
   *
@@ -35,7 +35,7 @@ import mill.scalajslib.config.ScalaJSConfigModule
   *
   * Traits such as [[ScalaJsWebAppModule]] extend this base with content-hashed site assembly for deployment.
   */
-trait ScalaJsRefreshModule extends ScalaJSConfigModule:
+trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
 
   lazy val updateServer = Topic[IO, Unit].unsafeRunSync()
   lazy val updateAsset = Topic[IO, String].unsafeRunSync()
