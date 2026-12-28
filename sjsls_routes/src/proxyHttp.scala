@@ -33,7 +33,9 @@ object HttpProxy:
             case (req: Request[F]) =>
               // println("in proxy")
               // println(req)
-              val pathRendered = pathPrefix + req.uri.path.renderString
+              // Router leaves the request's path whole (it moves a caret), so this is the path the browser asked for,
+              // prefix included: match on it and forward it unchanged.
+              val pathRendered = req.uri.path.renderString
               // println(pathRendered)
               val host = req.headers.get[Host].map(_.host).getOrElse("") // Host set otherwise empty string
               val newServers = servers.filter(_.serverNames.contains(host))
@@ -70,7 +72,9 @@ object HttpProxy:
               )(
                 proxyThrough[F](_, upstreams).flatMap {
                   uri =>
-                    client.toHttpApp(req.removeHeader[Host].withUri(uri.addPath(pathRendered)))
+                    client.toHttpApp(
+                      req.removeHeader[Host].withUri(uri.copy(path = req.uri.path, query = req.uri.query))
+                    )
                 }
               )
           }
