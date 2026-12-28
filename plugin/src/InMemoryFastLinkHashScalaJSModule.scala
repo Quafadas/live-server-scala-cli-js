@@ -15,7 +15,7 @@ import mill.scalajslib.api
 import mill.scalajslib.api.ModuleKind
 import mill.scalajslib.api.Report
 import mill.scalajslib.config.LinkerOutputDigest
-import mill.scalajslib.config.ScalaJSConfigModule
+import mill.scalajslib.config.SjslsScalaJSConfigModule
 
 /** A Mill module trait that adds content hashing to Scala.js linked output, using an in-memory linker output directory.
   *
@@ -41,7 +41,7 @@ import mill.scalajslib.config.ScalaJSConfigModule
   */
 trait InMemoryFastLinkHashScalaJSModule
     extends FileBasedContentHashScalaJSModule
-    with ScalaJSConfigModule
+    with SjslsScalaJSConfigModule
     with LinkerOutputDigest:
   val inMemoryOutputDirectory: MemOutputDirectory = MemOutputDirectory()
   val hashedOutputFiles: ConcurrentHashMap[String, Array[Byte]] = new ConcurrentHashMap()
@@ -129,7 +129,7 @@ trait InMemoryFastLinkHashScalaJSModule
   end processWasm
 
   override def fullLinkJS: Simple[Report] = Task {
-    val report = super[ScalaJSConfigModule].fullLinkJS()
+    val report = super[SjslsScalaJSConfigModule].fullLinkJS()
     val tmpDir = os.temp.dir(deleteOnExit = false)
     try
       Task.log.debug(s"Full link JS: dumping in-memory files to $tmpDir")

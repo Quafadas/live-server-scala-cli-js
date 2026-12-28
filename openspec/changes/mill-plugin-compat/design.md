@@ -10,4 +10,4 @@
 
 **Full-link split style.** `linkTask` is overridden, in Mill's package as `LinkerOutputDigest` already is, to replace the split style of the full-link config only.
 
-**Cold first link.** Not changed here; see the PR.
+**Cold first link.** A new Mill process restores `fastLinkJS` from the disk cache, so the in-memory incremental linker has no state and the first edit relinks every module (measured on a 163-module app: 10.8 s to the page refresh, all 163 re-written; with the link done at startup instead, the first edit re-wrote 2 modules and took 6.2 s, the remainder being a cold compiler). With `InMemoryFastLinkHashScalaJSModule` it is worse: the in-memory output is empty in a new process, so the page's modules 404 until the first edit. `linkerSession`, a `Task.Input` whose value is fixed per process, is an input of `fastLinkJS`, so the first `fastLinkJS` in each process links.

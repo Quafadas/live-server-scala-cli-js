@@ -32,6 +32,14 @@ When `assetsDir` contains `index.html`, it SHALL be the page served in developme
 
 `clientRoutesPrefix` SHALL set the dev server's client routing prefix.
 
+### Requirement: Link once per process
+
+`fastLinkJS` SHALL link in each new Mill process, even when its result is cached on disk.
+
+#### Scenario: Restarted dev server
+- **WHEN** `serve` starts in a new Mill process with `fastLinkJS` cached
+- **THEN** `fastLinkJS` links at startup, the linked modules are served, and the first edit relinks incrementally
+
 ### Requirement: Release split style
 
 `fullLinkModuleSplitStyle`, when set, SHALL be the module split style of `fullLinkJS` only.

@@ -11,6 +11,7 @@ import org.scalajs.linker.interface as sjs
   *   - [[fullLinkModuleSplitStyle]] lets `fullLinkJS` split modules differently from `fastLinkJS`.
   *   - Every link first checks that `mill-libs-scalajslib-config-1` on the build classpath matches the running Mill,
   *     and fails with the fix if it doesn't, rather than with a `NoSuchMethodError` from inside the linker.
+  *   - `fastLinkJS` runs once in each new Mill process, even when its inputs haven't changed: see [[linkerSession]].
   */
 trait SjslsScalaJSConfigModule extends ScalaJSConfigModule:
 
@@ -18,6 +19,17 @@ trait SjslsScalaJSConfigModule extends ScalaJSConfigModule:
     * module while dev links keep [[moduleSplitStyle]]. `None` (the default) uses [[moduleSplitStyle]] for both.
     */
   def fullLinkModuleSplitStyle: Simple[Option[api.ModuleSplitStyle]] = Task(None)
+
+  /** Different in each Mill process, and an input of `fastLinkJS`, so that the first `fastLinkJS` in a process links
+    * rather than reusing the result cached on disk.
+    *
+    * The linker is incremental, but its state lives in memory. When a new process (e.g. `mill -w serve`) restores
+    * `fastLinkJS` from the cache, the linker has no state, and the first edit relinks every module from scratch: the
+    * cost moves to the start, where it is paid once, before anyone is waiting on a reload. An in-memory linker output
+    * (see `InMemoryFastLinkHashScalaJSModule`) is also empty in a new process, so without this the app's modules aren't
+    * served until the first edit.
+    */
+  def linkerSession: T[String] = Task.Input(SjslsScalaJSConfigModule.processId)
 
   override protected def linkTask(isFullLinkJS: Boolean, forceOutJs: Boolean): Task[api.Report] =
     val checked = Task.Anon(SjslsScalaJSConfigModule.checkConfigVersion())
@@ -41,6 +53,7 @@ trait SjslsScalaJSConfigModule extends ScalaJSConfigModule:
       val linked = super.linkTask(isFullLinkJS, forceOutJs)
       Task.Anon {
         checked()
+        linkerSession()
         linked()
       }
     end if
@@ -54,6 +67,9 @@ trait SjslsScalaJSConfigModule extends ScalaJSConfigModule:
 end SjslsScalaJSConfigModule
 
 object SjslsScalaJSConfigModule:
+
+  /** Identifies this Mill process: the build's classes, and so this value, are loaded once per process. */
+  val processId: String = java.util.UUID.randomUUID().toString
 
   /** The version of `mill-libs-scalajslib-config-1` on the classpath, read from its jar's file name as Maven and
     * coursier lay it out (`mill-libs-scalajslib-config-1_3-<version>.jar`); `None`, and no check, when it can't be

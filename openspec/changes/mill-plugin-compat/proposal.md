@@ -16,6 +16,7 @@ A consumer on Mill 1.4.2 needed three pins and three overrides to use the plugin
 - `assets/index.html`, when present, is the page in `siteGen`/`serve` and `assembleSite`. Live reload is injected only if the page doesn't already listen on `/refresh/v1/sse`; with content hashing, module references are pointed at hashed names.
 - New settings: `clientRoutesPrefix`, `fullLinkModuleSplitStyle`. `lcs` becomes an anonymous task.
 - `smallModulesFor` empty (the default) means `FewestModules` rather than a linker error.
+- `fastLinkJS` links once in each new Mill process, so the first edit under `serve` is incremental, and in-memory output is there after a restart.
 - A new integration test loads the published plugin into real Mill builds.
 
 ## Capabilities

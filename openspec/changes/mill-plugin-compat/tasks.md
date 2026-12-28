@@ -11,6 +11,7 @@
 - [x] 2.2 `clientRoutesPrefix`; `lcs` as an anonymous task
 - [x] 2.3 `fullLinkModuleSplitStyle`
 - [x] 2.4 Empty `smallModulesFor` means `FewestModules`
+- [x] 2.5 Link `fastLinkJS` once in each new Mill process
 
 ## 3. Docs and verification
 

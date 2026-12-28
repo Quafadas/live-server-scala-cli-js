@@ -162,6 +162,10 @@ directory.
 
 Page reload is _very_ fast.
 
+The Scala.js linker is incremental, but keeps its state in memory. So `fastLinkJS` always links once when a Mill
+process starts, even if its result is cached on disk: `mill -w example.serve` takes a few seconds longer to start, and
+the first edit is then as quick as the rest, rather than relinking every module.
+
 ### Production Workflow
 
 The `assembleSite` command:

@@ -108,5 +108,20 @@ object MillPluginTests extends TestSuite:
           end try
       }
     }
+
+    test("a new Mill process links fastLinkJS again, so the in-memory output and the linker's state are there") {
+      val t = tester(project(buildMillVersion, Nil))
+      try
+        def link() =
+          val res = t.eval(("show", "app.fastLinkJS"), env = repositoriesEnv, mergeErrIntoOut = true)
+          assert(res.isSuccess || { println(res.debugString); false })
+          res.out
+        end link
+        assert(link().contains("total modules"))
+        val second = link()
+        assert(second.contains("total modules") || { println(second); false })
+      finally t.close()
+      end try
+    }
   }
 end MillPluginTests
