@@ -31,9 +31,6 @@ object V:
   val laminar = "17.2.1"
   val scalaJsDom = "2.8.1"
   val scalaJs = "1.23.0"
-  // scala-cli (1.19.0) still bundles a 1.22 Scala.js linker and cannot read 1.23 IR.
-  // Used for the scala-cli driven test fixtures; bump to scalaJs once scala-cli catches up.
-  val scalaJsCli = "1.22.0"
   val fs2 = "3.15.0"
   val scalaTags = mvn"com.lihaoyi::scalatags::0.13.1"
   val millLibs = mvn"com.lihaoyi::mill-libs:$millVersion"
@@ -96,7 +93,7 @@ object PlaywrightSetup extends JavaModule:
     val code = s"""
   //> using scala ${V.scalaVersion}
   //> using platform js
-  //> using jsVersion ${V.scalaJsCli}
+  //> using jsVersion ${V.scalaJs}
 
   //> using dep org.scala-js::scalajs-dom::${V.scalaJsDom}
   //> using dep com.raquo::laminar::${V.laminar}
