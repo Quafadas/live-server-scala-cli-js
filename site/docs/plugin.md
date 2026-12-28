@@ -111,13 +111,13 @@ In practice that means:
 | --- | --- | --- |
 | `port`, `host` | `8080`, `"localhost"` | where the dev server listens |
 | `openBrowser` | `true` | open a browser when the server starts |
-| `assetsDir` | `moduleDir / "assets"` | static files served beside the app; see [Your own index.html](#your-own-indexhtml) |
+| `assetsDir` | `moduleDir / "assets"` | static files served beside the app; see [Your own index page](#your-own-index-page) |
 | `clientRoutesPrefix` | `None` | e.g. `Some("/app")`: the server answers every path under it with `index.html`, so deep links and reloads on client-side routes work |
 | `smallModulesFor` | `Seq()` | packages linked one module per class (`SmallModulesFor`), so an edit relinks little. Empty means `FewestModules` |
 | `fullLinkModuleSplitStyle` | `None` | split style for `fullLinkJS` only, e.g. `Some(ModuleSplitStyle.FewestModules)` to release one module while dev links stay small. `None` uses `moduleSplitStyle` |
 | `externalStylesheets`, `importMap`, `titleString`, `appRoot` | | shape the generated `index.html` |
 
-## Your own index.html
+## Your own index page
 
 If `assetsDir` contains an `index.html`, it is the page, served in place of the generated one (by `serve` and in
 `assembleSite`). It is used as written, except:
