@@ -23,7 +23,7 @@ import munit.CatsEffectSuite
 
 /*
 Run
-cs launch com.microsoft.playwright:playwright:1.64.0 -M "com.microsoft.playwright.CLI" -- install --with-deps
+cs launch com.microsoft.playwright:playwright:1.65.0 -M "com.microsoft.playwright.CLI" -- install --with-deps
 before this test, to make sure that the driver bundles are downloaded. This is done automatically in CI
  */
 
@@ -64,6 +64,7 @@ class ChromeSuite extends PlaywrightTest:
     browser = pw.chromium().launch(options);
     page = browser.newPage();
     page.setDefaultTimeout(30000)
+    serveLessLocally(page)
   end beforeAll
 
 end ChromeSuite
@@ -84,6 +85,28 @@ trait PlaywrightTest extends CatsEffectSuite:
   // def testDir(base: os.Path) = os.pwd / "testDir"
   def outDir(base: os.Path) = base / ".out"
   def styleDir(base: os.Path) = base / "styles"
+
+  /** The page loads less from a CDN in a blocking script, so a slow CDN would time out the test. Serve it from the
+    * WebJar instead. If the page moves to a version that isn't on the classpath, the request is aborted.
+    */
+  def serveLessLocally(page: Page): Unit =
+    val lessUrl = "https://cdn.jsdelivr.net/npm/less@"
+    page.route(
+      (url: String) => url.startsWith(lessUrl),
+      (route: Route) =>
+        val resource = s"META-INF/resources/webjars/less/${route.request().url().stripPrefix(lessUrl)}"
+        Option(getClass.getClassLoader.getResourceAsStream(resource)) match
+          case Some(in) =>
+            val body =
+              try in.readAllBytes()
+              finally in.close()
+            route.fulfill(Route.FulfillOptions().setContentType("application/javascript").setBodyBytes(body))
+          case None =>
+            println(s"$resource is not on the test classpath: update the less WebJar version in sjsls/package.mill")
+            route.abort()
+        end match
+    )
+  end serveLessLocally
 
   val vanilla = vanillaTemplate(true, true, Some("main.js"), None)
 
