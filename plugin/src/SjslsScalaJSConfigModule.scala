@@ -1,21 +1,55 @@
 package mill.scalajslib.config
 
 import mill.*
+import mill.api.Task.Simple
 import mill.scalajslib.api
+import org.scalajs.linker.interface as sjs
 
-/** Every link first checks that `mill-libs-scalajslib-config-1` on the build classpath matches the running Mill, and
-  * fails with the fix if it doesn't, rather than with a `NoSuchMethodError` from inside the linker.
+/** The parts of the plugin that need Mill's `private[scalajslib]` linker API, which is why this lives in Mill's
+  * package.
+  *
+  *   - [[fullLinkModuleSplitStyle]] lets `fullLinkJS` split modules differently from `fastLinkJS`.
+  *   - Every link first checks that `mill-libs-scalajslib-config-1` on the build classpath matches the running Mill,
+  *     and fails with the fix if it doesn't, rather than with a `NoSuchMethodError` from inside the linker.
   */
 trait SjslsScalaJSConfigModule extends ScalaJSConfigModule:
 
+  /** Module split style for `fullLinkJS` only, e.g. `Some(ModuleSplitStyle.FewestModules)` for a release built as one
+    * module while dev links keep [[moduleSplitStyle]]. `None` (the default) uses [[moduleSplitStyle]] for both.
+    */
+  def fullLinkModuleSplitStyle: Simple[Option[api.ModuleSplitStyle]] = Task(None)
+
   override protected def linkTask(isFullLinkJS: Boolean, forceOutJs: Boolean): Task[api.Report] =
     val checked = Task.Anon(SjslsScalaJSConfigModule.checkConfigVersion())
-    val linked = super.linkTask(isFullLinkJS, forceOutJs)
-    Task.Anon {
-      checked()
-      linked()
-    }
+    if isFullLinkJS then
+      Task.Anon {
+        checked()
+        val base = scalaJSConfig().fullOptimized
+        val config = fullLinkModuleSplitStyle().fold(base)(s => base.withModuleSplitStyle(toSjs(s)))
+        linkJs(
+          worker = worker.ScalaJSConfigWorkerExternalModule.scalaJSWorker(),
+          toolsClasspath = scalaJSToolsClasspath(),
+          runClasspath = runClasspath(),
+          moduleInitializers = moduleInitializers(),
+          forceOutJs = forceOutJs,
+          testBridgeInit = false,
+          importMap = scalaJSImportMap(),
+          config = config
+        )
+      }
+    else
+      val linked = super.linkTask(isFullLinkJS, forceOutJs)
+      Task.Anon {
+        checked()
+        linked()
+      }
+    end if
   end linkTask
+
+  private def toSjs(style: api.ModuleSplitStyle): sjs.ModuleSplitStyle = style match
+    case api.ModuleSplitStyle.FewestModules              => sjs.ModuleSplitStyle.FewestModules
+    case api.ModuleSplitStyle.SmallestModules            => sjs.ModuleSplitStyle.SmallestModules
+    case api.ModuleSplitStyle.SmallModulesFor(packages*) => sjs.ModuleSplitStyle.SmallModulesFor(packages.toList)
 
 end SjslsScalaJSConfigModule
 

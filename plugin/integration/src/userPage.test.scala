@@ -11,7 +11,7 @@ import mill.javalib.DepSyntax
 import mill.scalajslib.api.ModuleSplitStyle
 import utest.*
 
-/** A user supplied `assets/index.html` and the client routes prefix. */
+/** A user supplied `assets/index.html`, the client routes prefix and the release split style. */
 object UserPageTests extends TestSuite:
 
   private val resourceFolder = os.Path(sys.env("MILL_TEST_RESOURCE_DIR"))
@@ -152,6 +152,29 @@ object UserPageTests extends TestSuite:
         eval =>
           val Right(result) = eval(build.lcs).runtimeChecked
           assert(result.value.clientRoutingPrefix == Some("/app"))
+      }
+    }
+
+    test("fullLinkModuleSplitStyle changes only fullLinkJS") {
+      object build extends TestRootModule with ScalaJsRefreshModule:
+        override def scalaVersion: Simple[String] = V2.scalaVersion
+        override def smallModulesFor = Seq("webapp")
+        override def fullLinkModuleSplitStyle = Some(ModuleSplitStyle.FewestModules)
+        override def mvnDeps = Seq(mvn"com.raquo::laminar::${V2.laminarVersion}")
+        lazy val millDiscover = Discover[this.type]
+      end build
+
+      UnitTester(build, resourceFolder / "simple").scoped {
+        eval =>
+          def jsFiles(dir: os.Path) = os.list(dir).filter(_.ext == "js")
+          val Right(fast) = eval(build.fastLinkJS).runtimeChecked
+          val Right(full) = eval(build.fullLinkJS).runtimeChecked
+          val fastCount = jsFiles(fast.value.dest.path).size
+          val fullFiles = jsFiles(full.value.dest.path).map(_.last)
+          if fastCount < 2 then fail(s"fastLinkJS should keep small modules, wrote $fastCount JS files")
+          end if
+          if fullFiles != Seq("main.js") then fail(s"fullLinkJS should be one module, wrote $fullFiles")
+          end if
       }
     }
   }
