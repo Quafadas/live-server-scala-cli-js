@@ -111,10 +111,12 @@ trait PlaywrightTest extends CatsEffectSuite:
   val vanilla = vanillaTemplate(true, true, Some("main.js"), None)
 
   /** The server adds an import map to a user's index.html once scala-cli's first link lands, which races these
-    * requests. Drop it, and whitespace, so a page compares the same either way.
+    * requests, and the id of the build. Drop them, and whitespace, so a page compares the same either way.
     */
   def normaliseHtml(html: String): String =
-    html.replaceAll("(?s)<script type=\"importmap\">.*?</script>", "").filterNot(_.isWhitespace)
+    html
+      .replaceAll("(?s)<script type=\"importmap\">.*?</script>|<meta name=\"sjsls-build\"[^>]*>", "")
+      .filterNot(_.isWhitespace)
 
   val files =
     IO {

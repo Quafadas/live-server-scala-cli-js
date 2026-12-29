@@ -137,7 +137,8 @@ You need to include this javascript script tag in the body html - otherwise no p
 
 ```
 <script>
-    const sse = new EventSource("/refresh/v1/sse");
+    const build = document.querySelector('meta[name="sjsls-build"]')?.content;
+    const sse = new EventSource("/refresh/v1/sse" + (build ? "?build=" + encodeURIComponent(build) : ""));
     sse.addEventListener("message", (e) => {
     const msg = JSON.parse(e.data);
 
@@ -189,7 +190,8 @@ You need to include this javascript script tag in the body html - otherwise no p
 
 ```html
 <script>
-    const sse = new EventSource("/refresh/v1/sse");
+    const build = document.querySelector('meta[name="sjsls-build"]')?.content;
+    const sse = new EventSource("/refresh/v1/sse" + (build ? "?build=" + encodeURIComponent(build) : ""));
     sse.addEventListener("message", (e) => {
     const msg = JSON.parse(e.data);
 

@@ -43,7 +43,16 @@ def makeProxyRoutes(
 
 end makeProxyRoutes
 
-def proxyConf(proxyTarget: Option[Port], pathPrefix: Option[String]): Resource[IO, Option[(Equilibrium, String)]] =
+/** @param anyHostName
+  *   Accept requests whatever host name they were sent to. Meant for a server reachable from the network, which has
+  *   names we can't know. Otherwise only `localhost` and IP addresses are accepted, so that a web page can't reach the
+  *   backend through a DNS name of its own that it points at this machine (DNS rebinding).
+  */
+def proxyConf(
+    proxyTarget: Option[Port],
+    pathPrefix: Option[String],
+    anyHostName: Boolean = false
+): Resource[IO, Option[(Equilibrium, String)]] =
   proxyTarget
     .zip(pathPrefix)
     .traverse {
@@ -55,7 +64,7 @@ def proxyConf(proxyTarget: Option[Port], pathPrefix: Option[String]): Resource[I
                 servers = NonEmptyList(
                   Server(
                     listen = pt,
-                    serverNames = List("localhost"),
+                    serverNames = if anyHostName then List.empty else List("localhost"),
                     locations = List(
                       ProxyConfig.Location(
                         matcher = LocationMatcher.Prefix(prfx),

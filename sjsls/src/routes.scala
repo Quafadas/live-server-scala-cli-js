@@ -49,7 +49,8 @@ def routes[F[_]: Files: MonadThrow](
     injectPreloads: Boolean,
     buildTool: BuildTool,
     devToolsWorkspace: Option[(String, String)] = None,
-    inMemoryFiles: Option[ConcurrentHashMap[String, Array[Byte]]] = None
+    inMemoryFiles: Option[ConcurrentHashMap[String, Array[Byte]]] = None,
+    pageBuild: Option[PageBuild] = None
 )(logger: Scribe[IO]): Resource[IO, HttpRoutes[IO]] =
 
   val traceLogger = traceLoggerMiddleware(logger)
@@ -61,8 +62,9 @@ def routes[F[_]: Files: MonadThrow](
       appRouteInMemory[IO](lookup)(using Async[IO], logger)
     case None =>
       appRoute[IO](stringPath)
-  val spaRoutes = clientRoutingPrefix.map(s => (s, buildSpaRoute(indexOpts, ref, zdt, injectPreloads)(logger)))
-  val staticRoutes = Some(staticAssetRoutes(indexOpts, ref, zdt, injectPreloads)(logger))
+  val spaRoutes =
+    clientRoutingPrefix.map(s => (s, buildSpaRoute(indexOpts, ref, zdt, injectPreloads, pageBuild)(logger)))
+  val staticRoutes = Some(staticAssetRoutes(indexOpts, ref, zdt, injectPreloads, pageBuild)(logger))
 
   val routes =
     frontendRoutes[IO](
@@ -81,7 +83,8 @@ def routes[F[_]: Files: MonadThrow](
           fs2.io.file.Path(stringPath),
           ref,
           logger,
-          inMemoryFiles
+          inMemoryFiles,
+          pageBuild
         )
       )
       .combineK(proxyRoutes)

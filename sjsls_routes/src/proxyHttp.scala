@@ -5,6 +5,7 @@ import org.http4s.client.Client
 import org.http4s.headers.Host
 import org.http4s.headers.`X-Forwarded-For`
 
+import com.comcast.ip4s.IpAddress
 import com.comcast.ip4s.Port
 
 import cats.*
@@ -38,7 +39,7 @@ object HttpProxy:
               val pathRendered = req.uri.path.renderString
               // println(pathRendered)
               val host = req.headers.get[Host].map(_.host).getOrElse("") // Host set otherwise empty string
-              val newServers = servers.filter(_.serverNames.contains(host))
+              val newServers = servers.filter(s => acceptsHost(s.serverNames, host))
               // println(host)
               // println(newServers)
               val exact =
@@ -82,6 +83,10 @@ object HttpProxy:
           xForwardedMiddleware(routes)
       }
   end servers
+
+  private def acceptsHost(serverNames: List[String], host: String): Boolean =
+    serverNames.isEmpty || serverNames.contains(host) ||
+      IpAddress.fromString(host.stripPrefix("[").stripSuffix("]")).isDefined
 
   private def proxyThrough[F[_]: Random: MonadThrow](
       proxyPass: String,
