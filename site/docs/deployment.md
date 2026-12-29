@@ -140,7 +140,7 @@ This is aliased as
 val allFrontendRoutes = io.github.quafadas.sjsls.defaultFrontendRoutes("ui")
 ```
 
-Your backend's configuration and classes are on the same classpath, so only web files are served: scripts, styles, HTML, images, fonts and media. If your frontend loads something else, add its extension, e.g. `defaultFrontendRoutes("ui", Set("json"))`. That makes every file on the classpath with that extension public.
+Your backend's configuration and classes are on the same classpath, so only web files are served: scripts, styles, HTML, images, fonts and media. To serve something else too, add its extension: `defaultFrontendRoutes("ui", frontendExtensions + "json")`. To serve less, pass your own set, e.g. `Set("js", "css")`. Every file on the classpath with one of these extensions is public.
 
 For convience. It is not hard to track back through this code to see what's it's doing - it the JS from the server root, and any time it detects a request beginning with `ui`, simply returns `index.html`.
 

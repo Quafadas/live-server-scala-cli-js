@@ -65,7 +65,7 @@ def frontendRoutes[F[_]](
 
 end frontendRoutes
 
-/** File extensions [[defaultFrontendRoutes]] serves from the classpath. */
+/** File extensions [[defaultFrontendRoutes]] serves from the classpath, unless told otherwise. */
 val frontendExtensions: Set[String] =
   val app = "js mjs wasm map html css less webmanifest"
   val images = "svg png jpg jpeg gif webp avif ico"
@@ -77,17 +77,18 @@ end frontendExtensions
 /** Serves a frontend which is packaged at the root of the classpath, as the deployment docs describe.
   *
   * The rest of your backend is on the classpath too: its configuration, its classes. So only files with an extension in
-  * [[frontendExtensions]] or `extraExtensions` are served.
+  * `extensions` are served.
   *
   * @param spaPrefix
   *   \- configure the route you want the SPA to be served under
-  * @param extraExtensions
-  *   other files your frontend loads, e.g. `Set("json")`. Every file on the classpath with that extension becomes
-  *   public, including those of your backend and its dependencies.
+  * @param extensions
+  *   the file extensions to serve. Add to the default with e.g. `frontendExtensions + "json"`, or give your own set to
+  *   serve less. Every file on the classpath with one of these extensions is public, including those of your backend
+  *   and its dependencies.
   * @return
   */
-def defaultFrontendRoutes(spaPrefix: String = "ui", extraExtensions: Set[String] = Set.empty) =
-  val served = frontendExtensions ++ extraExtensions.map(_.stripPrefix(".").toLowerCase)
+def defaultFrontendRoutes(spaPrefix: String = "ui", extensions: Set[String] = frontendExtensions) =
+  val served = extensions.map(_.stripPrefix(".").toLowerCase)
   val resources = org.http4s.server.staticcontent.resourceServiceBuilder[IO]("").toRoutes
   val frontendJs = Kleisli {
     (req: Request[IO]) =>

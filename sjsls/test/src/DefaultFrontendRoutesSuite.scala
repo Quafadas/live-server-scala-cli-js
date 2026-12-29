@@ -12,8 +12,8 @@ import munit.CatsEffectSuite
 /** The frontend shares the classpath with the backend, whose files must stay private. */
 class DefaultFrontendRoutesSuite extends CatsEffectSuite:
 
-  private def status(path: String, extraExtensions: Set[String] = Set.empty): IO[Status] =
-    defaultFrontendRoutes("ui", extraExtensions).orNotFound(Request[IO](uri = Uri.unsafeFromString(path))).map(_.status)
+  private def status(path: String, extensions: Set[String] = frontendExtensions): IO[Status] =
+    defaultFrontendRoutes("ui", extensions).orNotFound(Request[IO](uri = Uri.unsafeFromString(path))).map(_.status)
 
   // Both are on the test classpath
   private val script = "/META-INF/resources/webjars/less/4.6.3/dist/less.min.js"
@@ -31,7 +31,9 @@ class DefaultFrontendRoutesSuite extends CatsEffectSuite:
       assertIO(status(s"$clazz%2F.js").map(_.isSuccess), false)
   }
 
-  test("unless their extension is asked for") {
-    assertIO(status(clazz, Set(".class")), Status.Ok)
+  test("the extensions can be added to, or replaced") {
+    assertIO(status(clazz, frontendExtensions + ".class"), Status.Ok) >>
+      assertIO(status(script, frontendExtensions + ".class"), Status.Ok) >>
+      assertIO(status(script, Set("css")), Status.NotFound)
   }
 end DefaultFrontendRoutesSuite
