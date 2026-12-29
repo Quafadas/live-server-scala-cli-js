@@ -21,6 +21,7 @@ import fs2.concurrent.Topic
 import fs2.io.file.Files
 import fs2.io.file.Path
 
+import cats.effect.Deferred
 import cats.effect.IO
 import cats.effect.Ref
 import cats.effect.Resource
@@ -82,20 +83,22 @@ class LiveReloadSuite extends CatsEffectSuite:
 
     setup.use {
       (out, client) =>
-        client
-          .stream(Request[IO](uri = uri"http://localhost:3459/refresh/v1/sse"))
-          .flatMap(_.bodyText)
-          .filter(_.contains("PageRefresh"))
-          .concurrently(
-            fs2.Stream.exec(IO.sleep(1.second) >> (1 to 30).toList.traverse_(i => write(out / s"module$i.js", "2")))
-          )
-          .interruptAfter(5.seconds)
-          .compile
-          .count
-          // Normally 1. A slow machine can pause between writes for long enough to look like the end of a build.
-          .map(
-            refreshes => assert(refreshes >= 1 && refreshes <= 10, s"$refreshes refreshes for one build of 30 files")
-          )
+        val build = (1 to 30).toList.traverse_(i => write(out / s"module$i.js", "2"))
+        for
+          refreshed <- Deferred[IO, Unit]
+          refreshes <- client
+            .stream(Request[IO](uri = uri"http://localhost:3459/refresh/v1/sse"))
+            // Only build once the page is connected, however long that takes: it isn't told about earlier builds
+            .flatMap(_.bodyText.concurrently(fs2.Stream.exec(IO.sleep(1.second) >> build)))
+            .filter(_.contains("PageRefresh"))
+            .evalTap(_ => refreshed.complete(()))
+            .interruptWhen((refreshed.get >> IO.sleep(2.seconds)).attempt) // time for any more to arrive
+            .compile
+            .count
+            .timeout(20.seconds)
+        // Normally 1. A slow machine can pause between writes for long enough to look like the end of a build.
+        yield assert(refreshes >= 1 && refreshes <= 10, s"$refreshes refreshes for one build of 30 files")
+        end for
     }
   }
 
