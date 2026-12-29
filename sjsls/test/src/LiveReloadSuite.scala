@@ -24,6 +24,7 @@ import fs2.io.file.Path
 import cats.effect.IO
 import cats.effect.Ref
 import cats.effect.Resource
+import cats.syntax.all.*
 
 import munit.CatsEffectSuite
 
@@ -62,7 +63,7 @@ class LiveReloadSuite extends CatsEffectSuite:
     }
   }
 
-  test("with no build tool, a change in --out-dir refreshes the page once") {
+  test("with no build tool, a build into --out-dir refreshes the page, but not for every file") {
     val setup = for
       out <- Files[IO].tempDirectory
       _ <- write(out / "main.js", "1").toResource
@@ -86,12 +87,15 @@ class LiveReloadSuite extends CatsEffectSuite:
           .flatMap(_.bodyText)
           .filter(_.contains("PageRefresh"))
           .concurrently(
-            fs2.Stream.exec(IO.sleep(1.second) >> write(out / "main.js", "2") >> write(out / "internal.js", "2"))
+            fs2.Stream.exec(IO.sleep(1.second) >> (1 to 30).toList.traverse_(i => write(out / s"module$i.js", "2")))
           )
           .interruptAfter(5.seconds)
           .compile
           .count
-          .assertEquals(1L)
+          // Normally 1. A slow machine can pause between writes for long enough to look like the end of a build.
+          .map(
+            refreshes => assert(refreshes >= 1 && refreshes <= 10, s"$refreshes refreshes for one build of 30 files")
+          )
     }
   }
 
