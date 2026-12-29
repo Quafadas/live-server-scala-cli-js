@@ -28,7 +28,6 @@ def staticWatcher(
     refreshTopic: Topic[IO, Unit],
     assetRefreshTopic: Topic[IO, String],
     staticDir: fs2.io.file.Path
-    // mr: MapRef[IO, String, Option[String]]
 )(
     logger: Scribe[IO]
 ): ResourceIO[IO[OutcomeIO[Unit]]] =
@@ -36,10 +35,7 @@ def staticWatcher(
 
   def refreshAsset(path: java.nio.file.Path, op: String): IO[Unit] =
     for
-      // lastModified <- fileLastModified(path)
       _ <- logger.trace(s"$path was $op ")
-      // serveAt = path.relativize(nioPath)
-      // _ <- mr.setKeyValue(serveAt.toString(), lastModified)
       _ <- fs2
         .io
         .file

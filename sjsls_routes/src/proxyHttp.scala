@@ -32,16 +32,11 @@ object HttpProxy:
 
           val routes: HttpRoutes[F] = HttpRoutes.of {
             case (req: Request[F]) =>
-              // println("in proxy")
-              // println(req)
               // Router leaves the request's path whole (it moves a caret), so this is the path the browser asked for,
               // prefix included: match on it and forward it unchanged.
               val pathRendered = req.uri.path.renderString
-              // println(pathRendered)
               val host = req.headers.get[Host].map(_.host).getOrElse("") // Host set otherwise empty string
               val newServers = servers.filter(s => acceptsHost(s.serverNames, host))
-              // println(host)
-              // println(newServers)
               val exact =
                 newServers
                   .flatMap(_.locations)

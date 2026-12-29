@@ -1,6 +1,6 @@
 set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
 
-projectName := "sjsls"
+projectName := "sjsls.jvm"
 
 default:
   just --list
@@ -12,7 +12,7 @@ compile:
   ./mill {{projectName}}.compile
 
 test:
-  ./mill {{projectName}}.test.testOnly io.github.quafadas.sjsls.SafariSuite && mill {{projectName}}.test.testOnly io.github.quafadas.sjsls.RoutesSuite && mill {{projectName}}.test.testOnly io.github.quafadas.sjsls.UtilityFcs
+  ./mill {{projectName}}.test
 
 checkOpts:
   ./mill {{projectName}}.run --help
@@ -20,21 +20,9 @@ checkOpts:
 updates:
   ./mill mill.javalib.Dependency/showUpdates
 
-jvmServe:
-  ./mill -w {{projectName}}.runBackground --build-tool scala-cli --project-dir /Users/simon/Code/indigoLite --log-level info --browse-on-open-at / --path-to-index-html /Users/simon/Code/indigoLite/static
-
-proxy:
-  ./mill -w {{projectName}}.runBackground --project-dir /Users/simon/Code/viteless --port 3006 --proxy-prefix-path /api --proxy-target-port 8080 --log-level trace
-
-
-goViteless:
-  ./mill -w {{projectName}}.run --project-dir /Users/simon/Code/viteless --styles-dir /Users/simon/Code/viteless/styles
-
-jvmServeNoStyles:
-  ./mill {{projectName}}.run --build-tool scala-cli --project-dir /Users/simon/Code/helloScalaJs --out-dir /Users/simon/Code/helloScalaJs/out --log-level trace
-
-jvmLinker:
-  ./mill {{projectName}}.run --build-tool scala-cli --project-dir /Users/simon/Code/helloScalaJs --out-dir /Users/simon/Code/helloScalaJs/out --extra-build-args --js-cli-on-jvm --port 3007
+# Serve a scala-cli project with this checkout, e.g. `just serve ~/code/viteless --port 3006 --styles-dir ~/code/viteless/styles`
+serve dir *args:
+  ./mill -w {{projectName}}.runBackground --build-tool scala-cli --project-dir {{dir}} {{args}}
 
 publishLocal:
   ./mill __.publishLocal
@@ -47,6 +35,3 @@ format:
 
 fix:
   ./mill __.fix
-
-serveUnidoc:
-  cs launch io.github.quafadas::sjsls:0.2.8 -- --path-to-index-html C:\live-server-scala-cli-js\out\SiteUnidoc\unidocLocal.dest --build-tool none

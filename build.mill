@@ -10,7 +10,6 @@
 //./mill mill.javalib.Dependency/showUpdates
 
 import os.copy.over
-// import io.github.quafadas.millSite._
 import mill.*, scalalib.*, publish.*, scalanativelib.*
 import mill.scalalib.scalafmt.ScalafmtModule
 import mill.util.*

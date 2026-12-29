@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-`live-server-scala-cli-js` (published as `io.github.quafadas::sjsls`) is a Scala JS live development server that aims to replicates the Vite.js experience without Vite. It provides:
+`live-server-scala-cli-js` (published as `io.github.quafadas::sjsls`) is a Scala JS live development server that aims to replicate the Vite.js experience without Vite. It provides:
 - Live reload on file changes via Server-Sent Events (SSE)
 - Hot CSS/LESS application without page reload
 - HTTP proxy server support
@@ -11,7 +11,7 @@
 
 ## Build System: Mill
 
-This project uses **Mill** (version 1.0.5) as its build tool. The Mill wrapper script (`./mill`) is checked in. JVM 21 is required.
+This project uses **Mill** as its build tool; the version is in the header of `build.mill`. The Mill wrapper script (`./mill`) is checked in. JVM 21 is required.
 
 CI will fail poorly formatted files. Make sure to run formatting before pushing.
 
@@ -30,7 +30,7 @@ ALWAYS prefer these two options _before_ using grep or manually inspecting JAR f
 - Shared behaviour is expressed via traits: `FormatFix`, `FormatFixPublish`, `Testy`
 - Individual modules define their own `package.mill` files
 - Run `./mill resolve __` to list all available tasks
-- Run `./mill <module>.<task>` to invoke a specific task, e.g. `./mill sjsls.compile`
+- Run `./mill <module>.<task>` to invoke a specific task, e.g. `./mill sjsls.jvm.compile`
 - Use `./mill -w <task>` for watch mode (reruns on source change)
 
 ### Key Mill Commands
@@ -41,16 +41,17 @@ ALWAYS prefer these two options _before_ using grep or manually inspecting JAR f
 
 # Compilation
 ./mill __.compile                    # Compile all modules
-./mill sjsls.compile                 # Compile main module only
+./mill sjsls.jvm.compile             # Compile main module only
 
 # Testing
-./mill __.test                       # Test all modules
-./mill sjsls.test.testOnly io.github.quafadas.sjsls.RoutesSuite
-./mill sjsls.test.testOnly io.github.quafadas.sjsls.SafariSuite
-./mill sjsls.test.testOnly io.github.quafadas.sjsls.UtilityFcs
+./mill __.test                       # Unit and browser tests (native ones need clang)
+./mill plugin.integration.testForked # Plugin integration tests (need terser and wasm-opt)
+./mill sjsls.jvm.test.testOnly io.github.quafadas.sjsls.RoutesSuite
+./mill sjsls.jvm.test.testOnly io.github.quafadas.sjsls.ChromeSuite
+./mill sjsls.jvm.test.testOnly io.github.quafadas.sjsls.UtilityFcs
 
 # Formatting (Scalafmt)
-./mill mill.scalalib.scalafmt.ScalafmtModule/
+./mill mill.scalalib.scalafmt.ScalafmtModule/reformatAll __.sources
 
 # Linting (Scalafix)
 ./mill __.fix
@@ -65,19 +66,16 @@ live-server-scala-cli-js/
 ├── playwrightVersion.mill  # Playwright version constant (imported into build.mill)
 ├── justfile                # Task runner shortcuts
 ├── mill                    # Mill wrapper script
-├── sjsls/                  # Main application module
-│   ├── package.mill        # Module definition (extends FormatFixPublish)
-│   ├── src/                # ~15 Scala source files
-│   └── test/src/           # Munit + Playwright integration tests
-├── routes/                 # HTTP routing library (depended on by sjsls)
-│   ├── package.mill
+├── sjsls/                  # The dev server and its CLI: sjsls.jvm and sjsls.native
+│   ├── src/                # Shared sources; src-jvm/ and src-native/ hold the platform specific parts
+│   └── test/src/           # Munit + Playwright tests (sjsls.jvm.test)
+├── sjsls_routes/           # HTTP routes and proxy that sjsls depends on: sjsls_routes.jvm and sjsls_routes.native
+├── plugin/                 # Mill plugin: dev server, content hashing and site assembly for user projects
 │   ├── src/
-│   └── test/src/
-├── plugin/                 # Mill plugin for Scala JS live reload in user projects
-│   ├── package.mill
-│   └── src/refresh_plugin.scala
+│   ├── test/               # Unit tests (plugin.test)
+│   └── integration/        # Runs the plugin in real builds (plugin.integration)
+├── openspec/               # Specs, and changes in progress
 └── site/                   # Documentation site (Laika + SiteModule)
-    ├── package.mill
     └── docs/
 ```
 
@@ -88,7 +86,7 @@ The typelevel stack.
 
 ## Testing
 
-_AWLAYS_ add tests for each change.
+_ALWAYS_ add tests for each change.
 
 Tests use **Munit** with **Cats Effect** and **Playwright** for browser integration tests.
 
@@ -96,15 +94,15 @@ Before running tests, you'll probably need to make sure that playwright is insta
 
 ```bash
 # Run individual suites
-./mill sjsls.test.testOnly io.github.quafadas.sjsls.SafariSuite
-./mill sjsls.test.testOnly io.github.quafadas.sjsls.RoutesSuite
-./mill sjsls.test.testOnly io.github.quafadas.sjsls.UtilityFcs
+./mill sjsls.jvm.test.testOnly io.github.quafadas.sjsls.ChromeSuite
+./mill sjsls.jvm.test.testOnly io.github.quafadas.sjsls.RoutesSuite
+./mill sjsls.jvm.test.testOnly io.github.quafadas.sjsls.UtilityFcs
 
 # Run all tests
 ./mill __.test
 ```
 
-Tests that start a real server use `IOSuite` from munit-cats-effect and allocate an `http4s` client as a resource. Playwright tests launch a headless browser to verify live reload behaviour.
+Tests that start a real server use `CatsEffectSuite` from munit-cats-effect and allocate an `http4s` client as a resource. Playwright tests launch a headless browser to verify live reload behaviour.
 
 ## CI/CD
 

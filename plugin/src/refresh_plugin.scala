@@ -62,7 +62,7 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
           link(href := hrefLink, rel := "stylesheet")
       },
       link(rel := "icon", href := "data:image/png;base64,iVBORw0KGgo="), // avoid favicon error
-      if hasLess then script(src := "https://cdn.jsdelivr.net/npm/less@4.6.3/dist/less.min.js") else frag(),
+      if hasLess then script(src := lessScriptUrl) else frag(),
       if hasLess then link(rel := "stylesheet/less", href := "/index.less", `type` := "text/css") else frag(),
       if stylesAutoRefresh() && hasLess then script("less.watch();") else frag()
     ).render
@@ -294,14 +294,6 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
     end if
     (Task.dest.toString(), linkReport.dest.path.toString())
   }
-
-  // def siteGenFull = Task {
-  //   val path = fullLinkJS().dest.path
-  //   os.copy.over(indexHtml().path, Task.dest / "index.html")
-  //   if os.exists(assetsDir) then os.copy(assets().path, Task.dest, mergeFolders = true)
-  //   end if
-  //   (Task.dest.toString(), path.toString())
-  // }
 
   /** Build the live-server configuration used by [[serve]].
     *

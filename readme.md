@@ -12,7 +12,7 @@ scala-cli --version && \
 cs version && \
 git clone https://github.com/Quafadas/viteless.git && \
 cd viteless && \
-cs launch io.github.quafadas::sjsls:{{projectVersion}}
+cs launch io.github.quafadas::sjsls:latest.release
 ```
 
 ## Goals
@@ -33,4 +33,4 @@ App must be mounted to a div, with id `app`.
 
 ## Contributing
 
-It's so welcome. Start a dicsussion if you'd like so ideas! CI builds a container image which is ready to roll.
+It's so welcome. Start a discussion if you'd like so ideas! CI builds a container image which is ready to roll.

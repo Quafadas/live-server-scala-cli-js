@@ -43,7 +43,6 @@ object `package` extends ScalaModule with FormatFixPublish:
   def artifactSuffix = s"${platformSuffix()}_${scalaArtefactVersion()}"
 
   def publishVersion = VcsVersion.vcsState().format()
-  // def publishVersion = "DONTUSEME"
 
   override def pomSettings = Task {
     PomSettings(

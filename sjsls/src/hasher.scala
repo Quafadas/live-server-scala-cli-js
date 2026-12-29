@@ -10,9 +10,6 @@ import cats.effect.IO
 inline def fileLastModified(filePath: fs2.io.file.Path): IO[Long] =
   fs2.io.file.Files[IO].getLastModifiedTime(filePath).map(_.toSeconds)
 
-// def fileLastModified(filePath: Path): IO[FiniteDuration] =
-//   fs2.io.file.Files[IO].getLastModifiedTime(fs2.io.file.Path(filePath.toString()))
-
 inline def fileAlreadyHashed(filePath: fs2.io.file.Path): Boolean =
   isHashedFileName(filePath.fileName.toString)
 
