@@ -140,7 +140,7 @@ object UserPageTests extends TestSuite:
       end try
     }
 
-    test("clientRoutesPrefix reaches the server configuration") {
+    test("clientRoutesPrefix reaches the server, and the page works on every route under it") {
       object build extends TestRootModule with ScalaJsRefreshModule:
         override def scalaVersion: Simple[String] = V2.scalaVersion
         override def mvnDeps = Seq(mvn"com.raquo::laminar::${V2.laminarVersion}")
@@ -152,6 +152,13 @@ object UserPageTests extends TestSuite:
         eval =>
           val Right(result) = eval(build.lcs).runtimeChecked
           assert(result.value.clientRoutingPrefix == Some("/app"))
+
+          // The same page is served on /app/a/b, where a relative URL would be looked up under /app/a
+          val Right(site) = eval(build.siteGen).runtimeChecked
+          val html = os.read(os.Path(site.value._1) / "index.html")
+          val scripts = """src="([^"]+)" type="module"""".r.findAllMatchIn(html).map(_.group(1)).toSeq
+          if scripts != Seq("/main.js") then fail(s"scripts should be loaded from the root, got $scripts:\n$html")
+          end if
       }
     }
 

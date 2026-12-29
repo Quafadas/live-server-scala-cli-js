@@ -216,6 +216,11 @@ object LiveServer extends IOApp:
             CliValidationError("path-to-index-html and styles-dir can't be defined at the same time")
           )
 
+      _ <- IO
+        .whenA(lsc.proxyPortTarget.isDefined != lsc.proxyPathMatchPrefix.isDefined)(
+          logger.warn("[liveServer] No proxy: it needs both a target port and a path prefix, and only one was given")
+        )
+        .toResource
       proxyConf2 <- proxyConf(lsc.proxyPortTarget, lsc.proxyPathMatchPrefix, anyHostName = !isLoopback(lsc.host))
       proxyRoutes: HttpRoutes[IO] = makeProxyRoutes(client, proxyConf2)(logger)
 
@@ -295,6 +300,11 @@ object LiveServer extends IOApp:
           logger.debug(s"[liveServer] Seeding hash ref from DISK. outDirPath=$outDirPath").toResource >>
             updateMapRef(outDirPath, fileToHashRef)(logger).toResource
       _ <- fileWatcher(outDirPath, fileToHashRef, linkingTopic, refreshTopic, cliInMemoryFiles)(logger)
+      // Nothing tells us when an external build tool is done, unless it publishes to customRefresh, so watch its output.
+      // When that is part of the index.html directory, the staticWatcher below already does.
+      watchOutDir = lsc.buildTool.isInstanceOf[NoBuildTool] && lsc.customRefresh.isEmpty && lsc.outDir.isDefined &&
+        !indexHtmlTemplatePath.exists(html => outDirPath.absolute.normalize.startsWith(html.absolute.normalize))
+      _ <- if watchOutDir then outDirWatcher(outDirPath, linkingTopic)(logger) else Resource.unit[IO]
       // Only watch the indexHtmlTemplate dir for changes when the caller has NOT supplied a
       // customRefresh topic.  When customRefresh is present (e.g. the Mill plugin) the caller
       // already publishes explicitly at the end of each build step; the staticWatcher watching
@@ -312,7 +322,9 @@ object LiveServer extends IOApp:
         .toResource
       server <- buildServer(app.orNotFound, lsc.host, lsc.port)
 
-      _ <- IO.whenA(!lsc.preventBrowserOpen)(openBrowser(Some(lsc.openBrowserAt), lsc.port)(logger)).toResource
+      _ <- IO
+        .whenA(!lsc.preventBrowserOpen)(openBrowser(Some(lsc.openBrowserAt), lsc.port, lsc.host)(logger))
+        .toResource
     yield server
 
     server

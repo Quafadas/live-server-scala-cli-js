@@ -9,6 +9,15 @@ import fs2.io.process
 import cats.effect.IO
 import cats.effect.kernel.Resource
 
+/** Shell command which prints the pids of the processes listening on `port`, one per line, with whichever tool is
+  * installed.
+  *
+  * -sTCP:LISTEN, or lsof also reports clients connected to this port on some other host (e.g. a browser).
+  */
+private[sjsls] def listeningPids(port: Port): String =
+  s"if command -v lsof >/dev/null 2>&1; then lsof -ti tcp:$port -sTCP:LISTEN 2>/dev/null; " +
+    s"else for pid in $$(fuser $port/tcp 2>/dev/null); do echo $$pid; done; fi"
+
 private[sjsls] def checkPortInUse(port: Port): IO[Boolean] =
   val osName = System.getProperty("os.name").toLowerCase
   val portInt = port.value
@@ -25,8 +34,7 @@ private[sjsls] def checkPortInUse(port: Port): IO[Boolean] =
           proc.stdout.through(fs2.text.utf8.decode).compile.string.map(_.trim.toIntOption.getOrElse(0) > 0)
       }
   else
-    // -sTCP:LISTEN, or lsof also reports clients connected to this port on some other host (e.g. a browser).
-    val sh = s"lsof -ti tcp:$portInt -sTCP:LISTEN 2>/dev/null | wc -l"
+    val sh = s"(${listeningPids(port)}) | wc -l"
 
     process
       .ProcessBuilder("sh", "-c", sh)
@@ -102,28 +110,19 @@ private def killProcessesOnPort(port: Port): IO[Unit] =
     yield ()
     end for
   else
-    // macOS/Linux: use lsof if available, fallback to fuser
     // Exclude the current JVM PID to prevent accidentally killing ourselves.
     val currentPid = currentProcessPid()
     val sh = s"""
     |current_pid=$currentPid
-    |if command -v lsof >/dev/null 2>&1; then
-    |  pids=$$(lsof -ti tcp:$portInt -sTCP:LISTEN 2>/dev/null | grep -wv "$$current_pid")
-    |  if [ -n "$$pids" ]; then
-    |    echo "Found PIDs to kill: $$pids"
-    |    kill -TERM $$pids 2>/dev/null || true
-    |    sleep 0.5
-    |    kill -KILL $$pids 2>/dev/null || true
-    |    echo "Killed processes on port $portInt"
-    |  else
-    |    echo "No processes found using lsof on port $portInt (excluding self: $$current_pid)"
-    |  fi
-    |elif command -v fuser >/dev/null 2>&1; then
-    |  echo "Using fuser to kill processes on port $portInt"
-    |  fuser -k -TERM $portInt/tcp || echo "No processes killed with TERM signal"
-    |  fuser -k -KILL $portInt/tcp || echo "No processes killed with KILL signal"
+    |pids=$$( (${listeningPids(port)}) | grep -wv "$$current_pid")
+    |if [ -n "$$pids" ]; then
+    |  echo "Found PIDs to kill: $$pids"
+    |  kill -TERM $$pids 2>/dev/null || true
+    |  sleep 0.5
+    |  kill -KILL $$pids 2>/dev/null || true
+    |  echo "Killed processes on port $portInt"
     |else
-    |  echo "Neither lsof nor fuser available for port cleanup"
+    |  echo "No processes found on port $portInt (excluding self: $$current_pid)"
     |fi
     |""".stripMargin
 

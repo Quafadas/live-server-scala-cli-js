@@ -86,24 +86,15 @@ private def serveIndexHtmlFor(
 ) =
   StaticFile
     .fromPath[IO](from / "index.html")
-    .getOrElseF(NotFound())
-    .flatMap {
-      f =>
-        f.body
-          .through(text.utf8.decode)
-          .compile
-          .string
-          .flatMap {
-            body =>
-              for
-                withPreloads <- if injectPreloads then (injectModulePreloads(modules, body)) else IO.pure(body)
-                withImportMap <- injectImportMap(modules, withPreloads)
-                str = buildId.fold(withImportMap)(id => insertAfterHeadOpen(withImportMap, PageBuild.meta(id)))
-              yield
-                val bytes = str.getBytes(java.nio.charset.StandardCharsets.UTF_8)
-                Response[IO]()
-                  .withEntity(bytes)
-                  .putHeaders("Content-Type" -> "text/html; charset=utf-8", "Cache-Control" -> "no-store")
-
-          }
+    .semiflatMap(_.body.through(text.utf8.decode).compile.string)
+    .semiflatMap {
+      body =>
+        for
+          withPreloads <- if injectPreloads then injectModulePreloads(modules, body) else IO.pure(body)
+          withImportMap <- injectImportMap(modules, withPreloads)
+          str = buildId.fold(withImportMap)(id => insertAfterHeadOpen(withImportMap, PageBuild.meta(id)))
+        yield Response[IO]()
+          .withEntity(str.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+          .putHeaders("Content-Type" -> "text/html; charset=utf-8", "Cache-Control" -> "no-store")
     }
+    .getOrElseF(NotFound())
