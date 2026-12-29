@@ -47,8 +47,7 @@ class LiveReloadSuite extends CatsEffectSuite:
       modules <- Ref[IO].of(Map.empty[String, String]).toResource
       refreshes <- refresh.subscribeAwait(10)
       out = dir / "out"
-      _ <- fileWatcher(out, modules, linking, refresh)(logger)
-      _ <- linking.subscribers.find(_ > 0).compile.drain.toResource
+      _ <- refreshAfterBuild(updateMapRef(out, modules)(logger), linking, refresh)(logger)
     yield (out, linking, modules, refreshes)
 
     setup.use {
@@ -116,8 +115,7 @@ class LiveReloadSuite extends CatsEffectSuite:
         HttpRoutes.empty[IO],
         modules,
         Some("/app"),
-        false,
-        NoBuildTool()
+        false
       )(logger)
     yield app.orNotFound
 
@@ -135,6 +133,7 @@ class LiveReloadSuite extends CatsEffectSuite:
     assertEquals(opened(host"0.0.0.0"), "http://localhost:3000/ui")
     assertEquals(opened(ipv6"::"), "http://localhost:3000/ui")
     assertEquals(opened(ipv6"::1"), "http://[::1]:3000/ui")
+    assertEquals(browserUri(host"localhost", port"3000", "ui").toString, "http://localhost:3000/ui")
   }
 
   for tool <- List("lsof", "fuser") do
@@ -156,4 +155,146 @@ class LiveReloadSuite extends CatsEffectSuite:
         }
     }
   end for
+
+  private val external = LiveServerConfig(
+    baseDir = None,
+    port = port"3459",
+    buildTool = NoBuildTool(),
+    openBrowserAt = "/",
+    preventBrowserOpen = true,
+    dezombify = false
+  )
+
+  private val address = uri"http://localhost:3459"
+
+  /** Runs a server with `config`, connects a page, and collects what it is told until a second after `edits`. */
+  private def eventsDuring(config: LiveServerConfig)(edits: IO[Unit]): IO[List[String]] =
+    LiveServer
+      .main(config)
+      .product(EmberClientBuilder.default[IO].build)
+      .use {
+        (_, client) =>
+          Deferred[IO, Unit].flatMap {
+            done =>
+              client
+                .stream(Request[IO](uri = address / "refresh" / "v1" / "sse"))
+                .flatMap {
+                  _.bodyText
+                    .concurrently(
+                      fs2.Stream.exec(IO.sleep(500.millis) >> edits >> IO.sleep(1.second) >> done.complete(()).void)
+                    )
+                }
+                .interruptWhen(done.get.attempt)
+                .filterNot(_.contains("KeepAlive"))
+                .compile
+                .toList
+                .timeout(20.seconds)
+          }
+      }
+
+  private val pause = IO.sleep(1500.millis)
+
+  test("with no build tool, a build which deletes and makes --out-dir again still refreshes the page, every time") {
+    Files[IO]
+      .tempDirectory
+      .use {
+        dir =>
+          val out = os.Path((dir / "out").toString)
+          def build(i: Int) = IO.blocking {
+            os.remove.all(out)
+            os.write(out / "main.js", s"$i", createFolders = true)
+          }
+          build(0) >> eventsDuring(external.copy(outDir = Some(out.toString)))(
+            (1 to 3).toList.traverse_(i => build(i) >> pause)
+          )
+      }
+      .map(events => assertEquals(events.count(_.contains("PageRefresh")), 3, events))
+  }
+
+  test("changing many static files at once refreshes the page once, and stylesheets don't reload it") {
+    Files[IO]
+      .tempDirectory
+      .use {
+        dir =>
+          val html = write(dir / "index.html", "<html><head></head></html>") >> write(dir / "style.css", "a {}")
+          html >> eventsDuring(external.copy(indexHtmlTemplate = Some(dir.toString))) {
+            (1 to 40).toList.traverse_(i => write(dir / s"$i.svg", "<svg/>")) >> pause >>
+              write(dir / "style.css", "b { color: red }")
+          }
+      }
+      .map {
+        events =>
+          assertEquals(events.map(_.contains("PageRefresh")), List(true, false), events)
+          assert(events.last.contains("AssetRefresh") && events.last.contains("style.css"), events)
+      }
+  }
+
+  test("an edit to the stylesheet in --styles-dir reaches the page") {
+    Files[IO]
+      .tempDirectory
+      .use {
+        dir =>
+          write(dir / "index.css", "a {}") >> eventsDuring(external.copy(stylesDir = Some(dir.toString)))(
+            write(dir / "index.css", "a { color: red }") >> write(dir / "notes.txt", "not a style")
+          )
+      }
+      .map {
+        events =>
+          assertEquals(events.size, 1, events)
+          assert(events.head.contains("AssetRefresh") && events.head.contains("index.css"), events)
+      }
+  }
+
+  test("a script beside index.html is served, and one which is nowhere is a 404 even below the client routes") {
+    val setup = for
+      dir <- Files[IO].tempDirectory
+      _ <- write(dir / "index.html", "<html><head></head></html>").toResource
+      _ <- write(dir / "sw.js", "// service worker").toResource
+      out <- Files[IO].tempDirectory
+      _ <- write(out / "main.js", "// app").toResource
+      _ <- LiveServer.main(
+        external.copy(
+          outDir = Some(out.toString),
+          indexHtmlTemplate = Some(dir.toString),
+          clientRoutingPrefix = Some("/")
+        )
+      )
+      client <- EmberClientBuilder.default[IO].build
+    yield client
+
+    setup.use {
+      client =>
+        assertIO(client.expect[String](address / "sw.js"), "// service worker") >>
+          assertIO(client.expect[String](address / "main.js"), "// app") >>
+          assertIO(client.statusFromUri(address / "nope.js"), Status.NotFound)
+    }
+  }
+
+  test("when something else builds the app, the hashes are up to date before anyone is told, or even listening") {
+    val setup = for
+      out <- Files[IO].tempDirectory
+      _ <- write(out / "internal-a.js", "1").toResource
+      refresh <- Topic[IO, Unit].toResource
+      _ <- LiveServer.main(
+        external.copy(outDir = Some(out.toString), customRefresh = Some(refresh), injectPreloads = true)
+      )
+      client <- EmberClientBuilder.default[IO].build
+    yield (out, refresh, client)
+
+    setup.use {
+      (out, refresh, client) =>
+        val hash = client.expect[String](address).map("internal-a.js\\?h=(\\w+)".r.findFirstMatchIn(_).map(_.group(1)))
+        for
+          before <- hash
+          _ <- write(out / "internal-a.js", "2")
+          _ <- refresh.publish1(())
+          _ <- IO.sleep(500.millis)
+          after <- hash
+          expected <- fileHash(out / "internal-a.js")
+        yield
+          assertEquals(after, Some(expected))
+          assertNotEquals(before, after)
+        end for
+    }
+  }
 end LiveReloadSuite

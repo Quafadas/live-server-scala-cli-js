@@ -287,7 +287,7 @@ trait PlaywrightTest extends CatsEffectSuite:
         client.status(org.http4s.Request[IO](Method.GET, Uri.unsafeFromString(s"http://localhost:$basePort"))),
         Ok
       ) >>
-        assertIOBoolean(client.expect[String](s"http://localhost:$basePort").map(out => !out.contains("less")))
+        assertIOBoolean(client.expect[String](s"http://localhost:$basePort").map(out => !out.contains(lessScriptUrl)))
   }
 
   ResourceFunFixture {

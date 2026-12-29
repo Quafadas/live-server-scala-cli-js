@@ -18,7 +18,7 @@ private[sjsls] def browserUri(host: Host, port: Port, path: String): URI =
     case Some(ip) if ip.toString == "0.0.0.0" || ip.toString == "::" => "localhost"
     case Some(ip: Ipv6Address)                                       => s"[$ip]"
     case _                                                           => host.toString
-  URI(s"http://$visit:$port$path")
+  URI(s"http://$visit:$port/${path.stripPrefix("/")}")
 end browserUri
 
 def openBrowser(openBrowserAt: Option[String], port: Port, host: Host = host"localhost")(

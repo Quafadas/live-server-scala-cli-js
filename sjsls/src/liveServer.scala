@@ -1,7 +1,6 @@
 package io.github.quafadas.sjsls
 
 import scala.concurrent.duration.*
-import scala.jdk.CollectionConverters.*
 
 import org.http4s.*
 import org.http4s.ember.client.EmberClientBuilder
@@ -136,6 +135,8 @@ object LiveServer extends IOApp:
       }
       .replace()
 
+    val traceRequests = level.value <= Level.Trace.value
+
     val server = for
       _ <- logger.debug("[liveServer] Starting with configuration: " + lsc.toString).toResource
 
@@ -164,7 +165,11 @@ object LiveServer extends IOApp:
         .drain
         .background
         .void
-      pageBuild <- PageBuild.track(refreshTopic)
+      // What browsers listen to. When something else builds the app, any refresh can mean there is a new build, so the
+      // hashes of its files are updated before the refresh is passed on. scala-cli tells us through linkingTopic.
+      externalBuild = lsc.buildTool.isInstanceOf[NoBuildTool]
+      browserTopic <- if externalBuild then Topic[IO, Unit].toResource else Resource.pure(refreshTopic)
+      pageBuild <- PageBuild.track(browserTopic)
       assetRefreshTopic <- lsc
         .customAssetRefresh
         .fold(Topic[IO, String])(
@@ -222,31 +227,21 @@ object LiveServer extends IOApp:
         )
         .toResource
       proxyConf2 <- proxyConf(lsc.proxyPortTarget, lsc.proxyPathMatchPrefix, anyHostName = !isLoopback(lsc.host))
-      proxyRoutes: HttpRoutes[IO] = makeProxyRoutes(client, proxyConf2)(logger)
+      proxyRoutes: HttpRoutes[IO] = makeProxyRoutes(client, proxyConf2, traceRequests)(logger)
 
-      _ <- buildRunner(
-        lsc.buildTool,
-        linkingTopic,
-        baseDirPath,
-        outDirPath,
-        lsc.extraBuildArgs,
-        lsc.buildToolInvocation
-      )(logger)
-
-      // For ScalaCli mode, build an in-memory content-hashed file map so that
+      // For ScalaCli mode, keep an in-memory content-hashed file map so that
       // internal JS modules are served with immutable cache headers and cache
       // busting happens automatically on each rebuild.  Files on disk are never
-      // modified.
-      cliHashed <- (lsc.buildTool, lsc.inMemoryFiles) match
-        case (_: ScalaCli, None) =>
-          logger.debug("[liveServer] ScalaCli mode — creating CLI in-memory content-hash map").toResource >>
-            ContentHasher.buildInMemoryHashedFiles(outDirPath)(logger).map(Some(_)).toResource
-        case _ =>
-          Resource.pure[IO, Option[ContentHasher.HashedOutput]](None)
-      cliInMemoryFiles = cliHashed.map(h => java.util.concurrent.ConcurrentHashMap(h.files.asJava))
-
-      // Plugin-provided inMemoryFiles take priority; CLI-created is the fallback.
+      // modified. Plugin-provided inMemoryFiles take priority.
+      cliInMemoryFiles = Option.when(!externalBuild && lsc.inMemoryFiles.isEmpty)(
+        java.util.concurrent.ConcurrentHashMap[String, Array[Byte]]()
+      )
       effectiveInMemoryFiles = lsc.inMemoryFiles.orElse(cliInMemoryFiles)
+
+      updateHashes = (cliInMemoryFiles, lsc.inMemoryFiles) match
+        case (Some(files), _)    => rebuildInMemoryFiles(outDirPath, files, fileToHashRef)(logger)
+        case (None, Some(files)) => updateMapRefFromMemory(files, fileToHashRef)(logger)
+        case (None, None)        => updateMapRef(outDirPath, fileToHashRef)(logger)
 
       // Resolve the effective devtools workspace.
       // None      → default to baseDir (the project root passed in config)
@@ -271,47 +266,48 @@ object LiveServer extends IOApp:
 
       app <- routes(
         outDirString,
-        refreshTopic,
+        browserTopic,
         assetRefreshTopic,
         indexOpts,
         proxyRoutes,
         fileToHashRef,
         lsc.clientRoutingPrefix,
         lsc.injectPreloads,
-        lsc.buildTool,
         effectiveDevToolsWorkspace,
         effectiveInMemoryFiles,
-        Some(pageBuild)
+        Some(pageBuild),
+        traceRequests
       )(logger)
 
-      _ <- (cliHashed, effectiveInMemoryFiles) match
-        case (Some(hashed), _) =>
-          logger.debug("[liveServer] Seeding hash ref with the CLI import map").toResource >>
-            fileToHashRef.set(hashed.importMap).toResource
-        case (None, Some(files)) =>
-          logger
-            .debug(
-              s"[liveServer] Seeding hash ref from IN-MEMORY files. count=${files
-                  .size()} keys=${scala.jdk.CollectionConverters.SetHasAsScala(files.keySet()).asScala.mkString(", ")}"
-            )
-            .toResource >>
-            updateMapRefFromMemory(files, fileToHashRef)(logger).toResource
-        case (None, None) =>
-          logger.debug(s"[liveServer] Seeding hash ref from DISK. outDirPath=$outDirPath").toResource >>
-            updateMapRef(outDirPath, fileToHashRef)(logger).toResource
-      _ <- fileWatcher(outDirPath, fileToHashRef, linkingTopic, refreshTopic, cliInMemoryFiles)(logger)
+      _ <- updateHashes.toResource
+      _ <-
+        if externalBuild then
+          // The refresh may be for something other than the build, so pass it on even if the build can't be read
+          val update = updateHashes.handleErrorWith(e => logger.error(s"[liveServer] couldn't read $outDirPath: $e"))
+          refreshAfterBuild(update, refreshTopic, browserTopic)(logger)
+        else refreshAfterBuild(updateHashes, linkingTopic, browserTopic)(logger)
+      _ <- buildRunner(
+        lsc.buildTool,
+        linkingTopic,
+        baseDirPath,
+        outDirPath,
+        lsc.extraBuildArgs,
+        lsc.buildToolInvocation
+      )(logger)
       // Nothing tells us when an external build tool is done, unless it publishes to customRefresh, so watch its output.
       // When that is part of the index.html directory, the staticWatcher below already does.
-      watchOutDir = lsc.buildTool.isInstanceOf[NoBuildTool] && lsc.customRefresh.isEmpty && lsc.outDir.isDefined &&
+      watchOutDir = externalBuild && lsc.customRefresh.isEmpty && lsc.outDir.isDefined &&
         !indexHtmlTemplatePath.exists(html => outDirPath.absolute.normalize.startsWith(html.absolute.normalize))
-      _ <- if watchOutDir then outDirWatcher(outDirPath, linkingTopic)(logger) else Resource.unit[IO]
-      // Only watch the indexHtmlTemplate dir for changes when the caller has NOT supplied a
+      _ <- if watchOutDir then outDirWatcher(outDirPath, refreshTopic)(logger) else Resource.unit[IO]
+      // Only watch the indexHtmlTemplate or styles dir for changes when the caller has NOT supplied a
       // customRefresh topic.  When customRefresh is present (e.g. the Mill plugin) the caller
       // already publishes explicitly at the end of each build step; the staticWatcher watching
       // the same output directory would fire a second time for the same logical change.
       _ <- (lsc.customRefresh, indexOpts) match
         case (None, Some(IndexHtmlConfig.IndexHtmlPath(indexHtmlatPath))) =>
           staticWatcher(refreshTopic, assetRefreshTopic, fs2.io.file.Path(indexHtmlatPath.toString))(logger)
+        case (None, Some(IndexHtmlConfig.StylesOnly(stylesPath, _))) =>
+          staticWatcher(refreshTopic, assetRefreshTopic, stylesPath, onlyStyles = true)(logger)
         case _ => Resource.unit[IO]
 
       _ <- logger.info(s"[liveServer] Start dev server on http://${lsc.host}:${lsc.port}").toResource

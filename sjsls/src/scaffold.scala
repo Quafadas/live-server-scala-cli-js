@@ -1,11 +1,13 @@
 package io.github.quafadas.sjsls
 
 import fs2.io.file.Files
+import fs2.io.file.Flag
 import fs2.io.file.Flags
 import fs2.io.file.Path
 
 import cats.effect.ExitCode
 import cats.effect.IO
+import cats.syntax.all.*
 
 private[sjsls] val importMapJson: String =
   """|{
@@ -158,20 +160,35 @@ private[sjsls] def scaffoldProject(projectName: String, baseDir: Option[Path] = 
       .Stream
       .emit(content)
       .through(fs2.text.utf8.encode)
-      .through(filesInstance.writeAll(path, Flags.Write))
+      .through(filesInstance.writeAll(path, Flags(Flag.Write, Flag.CreateNew)))
       .compile
       .drain
 
-  for
-    _ <- filesInstance.createDirectories(assetsDir)
-    _ <- writeFile(projDir / "importMap.json", importMapJson)
-    _ <- writeFile(projDir / "project.scala", projectScala)
-    _ <- writeFile(assetsDir / "index.less", indexLess)
-    _ <- IO.println(
-      s"""|Scaffolded app. To run it:
-          |  cd $projectName
-          |  sjsls --styles-dir assets""".stripMargin
-    )
-  yield ExitCode.Success
-  end for
+  val contents = List(
+    projDir / "importMap.json" -> importMapJson,
+    projDir / "project.scala" -> projectScala,
+    assetsDir / "index.less" -> indexLess
+  )
+
+  contents
+    .map(_._1)
+    .filterA(filesInstance.exists(_))
+    .flatMap {
+      case Nil =>
+        filesInstance.createDirectories(assetsDir) >>
+          contents.traverse_(writeFile) >>
+          IO.println(
+              s"""|Scaffolded app. To run it:
+                |  cd $projectName
+                |  sjsls --styles-dir assets""".stripMargin
+            )
+            .as(ExitCode.Success)
+      case existing =>
+        IO.println(
+            s"""|Nothing was written, as these files already exist:
+              |${existing.map(f => s"  $f").mkString("\n")}
+              |Choose another name, or remove them first.""".stripMargin
+          )
+          .as(ExitCode.Error)
+    }
 end scaffoldProject

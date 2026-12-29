@@ -121,6 +121,7 @@ object RebuildTests extends TestSuite:
       os.write(assetsTempDir / "index.html", "<html><head><title>one</title></head><body></body></html>")
       os.write(assetsTempDir / "data.json", "1")
       os.write(assetsTempDir / "style.css", "body {}")
+      os.write(assetsTempDir / "old.svg", "<svg/>")
 
       object build extends TestRootModule with ScalaJsWebAppModule:
         override def scalaVersion: Simple[String] = V2.scalaVersion
@@ -153,11 +154,70 @@ object RebuildTests extends TestSuite:
                 os.write.over(assetsTempDir / "index.html", "<html><head><title>two</title></head><body></body></html>")
               )
               val asset = refreshesAfter(os.write.over(assetsTempDir / "data.json", "2"))
-              if (none, css, page, asset) != (0, 0, 1, 1) then
-                fail(s"refreshes after no edit: $none, stylesheet: $css, index.html: $page, other asset: $asset")
+              val removed = refreshesAfter(os.remove(assetsTempDir / "old.svg"))
+              if (none, css, page, asset, removed) != (0, 0, 1, 1, 1) then
+                fail(
+                  s"refreshes after no edit: $none, stylesheet: $css, index.html: $page, other asset: $asset, " +
+                    s"removed asset: $removed"
+                )
+              end if
+
+              val Right(site) = eval(build.siteGen).runtimeChecked
+              val siteDir = os.Path(site.value._1)
+              val files = os.walk(siteDir).map(_.subRelativeTo(siteDir).toString).toSet
+              if files != Set("index.html", "data.json", "style.css") then fail(s"the site has $files")
+              end if
+              if os.read(siteDir / "data.json") != "2" || !os.read(siteDir / "index.html").contains("two") then
+                fail("the site should have the edited files")
+              end if
+
+              // An edit to the code leaves the assets where they are
+              os.write.over(siteDir / "data.json", "the copy")
+              editSource(build.moduleDir)
+              val Right(_) = eval(build.siteGen).runtimeChecked
+              if os.read(siteDir / "data.json") != "the copy" then fail("the assets were copied again")
               end if
             finally
               stopCounting()
+              unsubscribe.unsafeRunSync()
+            end try
+        }
+      finally os.remove.all(assetsTempDir)
+      end try
+    }
+
+    test("the generated page loads its LESS before less.js, and is told when any LESS file changes") {
+      val assetsTempDir = os.temp.dir()
+      os.write(assetsTempDir / "index.less", "@import \"colours.less\";")
+      os.write(assetsTempDir / "colours.less", "body { color: red }")
+
+      object build extends TestRootModule with ScalaJsWebAppModule:
+        override def scalaVersion: Simple[String] = V2.scalaVersion
+        override def mvnDeps = Seq(mvn"com.raquo::laminar::${V2.laminarVersion}")
+        override def assetsDir = assetsTempDir
+        lazy val millDiscover = Discover[this.type]
+      end build
+
+      try
+        UnitTester(build, resourceFolder / "simple").scoped {
+          eval =>
+            val Right(site) = eval(build.siteGen).runtimeChecked
+            val html = os.read(os.Path(site.value._1) / "index.html")
+            val (link, script) = (html.indexOf("stylesheet/less"), html.indexOf(lessScriptUrl))
+            if link < 0 || script < link then fail(s"less.js only finds the stylesheets before it:\n$html")
+            end if
+
+            val told = new java.util.concurrent.ConcurrentLinkedQueue[String]()
+            val (events, unsubscribe) = build.updateAsset.subscribeAwaitUnbounded.allocated.unsafeRunSync()
+            val stop = events.evalMap(p => IO(told.add(p))).compile.drain.unsafeRunCancelable()
+            try
+              os.write.over(assetsTempDir / "colours.less", "body { color: blue }")
+              val Right(_) = eval(build.siteGen).runtimeChecked
+              Thread.sleep(500)
+              if told.asScala.toSet != Set("index.less", "colours.less") then fail(s"told about $told")
+              end if
+            finally
+              stop()
               unsubscribe.unsafeRunSync()
             end try
         }
