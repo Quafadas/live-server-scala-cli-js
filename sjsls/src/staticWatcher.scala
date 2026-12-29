@@ -7,15 +7,7 @@ import java.util.concurrent.ConcurrentHashMap
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 
-import fs2.*
 import fs2.concurrent.Topic
-import fs2.io.Watcher
-import fs2.io.Watcher.Event
-import fs2.io.Watcher.Event.Created
-import fs2.io.Watcher.Event.Deleted
-import fs2.io.Watcher.Event.Modified
-import fs2.io.Watcher.Event.NonStandard
-import fs2.io.Watcher.Event.Overflow
 import fs2.io.file.Files
 import fs2.io.file.Path
 
@@ -24,57 +16,30 @@ import scribe.Scribe
 import cats.effect.*
 import cats.syntax.all.*
 
+/** Tells browsers about changes in a directory of static files. A changed stylesheet is swapped into the page; anything
+  * else reloads it, once for files which change together.
+  *
+  * LESS is ignored, as `less.watch()` in the page looks for changes itself.
+  *
+  * @param onlyStyles
+  *   ignore everything but stylesheets
+  */
 def staticWatcher(
     refreshTopic: Topic[IO, Unit],
     assetRefreshTopic: Topic[IO, String],
-    staticDir: fs2.io.file.Path
+    staticDir: fs2.io.file.Path,
+    onlyStyles: Boolean = false
 )(
     logger: Scribe[IO]
-): ResourceIO[IO[OutcomeIO[Unit]]] =
-  val nioPath = staticDir.toNioPath
-
-  def refreshAsset(path: java.nio.file.Path, op: String): IO[Unit] =
-    for
-      _ <- logger.trace(s"$path was $op ")
-      _ <- fs2
-        .io
-        .file
-        .Files[IO]
-        .isRegularFile(Path(path.toString()))
-        .map(b => b && !path.toString().endsWith(".less")) // don't force a refrseh if we're editing a .less file
-        .ifM(
-          if path.toString().endsWith(".css") then
-            logger.debug(s"[staticWatcher] publishing to assetRefreshTopic — CSS file $op: $path") >>
-              assetRefreshTopic.publish1(path.getFileName().toString()).void
-          else
-            logger.debug(s"[staticWatcher] publishing to refreshTopic — file $op: $path") >> refreshTopic.publish1(())
-          ,
-          logger.trace(s"[staticWatcher] skipping refresh for $path (not a regular file, or .less)")
-        )
-    yield ()
-
-  fs2
-    .Stream
-    .resource(Watcher.default[IO].evalTap(_.watch(nioPath)))
-    .flatMap {
-      _.events(500.millis)
-        .evalTap {
-          (e: Event) =>
-            e match
-              case Created(path, count) =>
-                refreshAsset(path, "modified")
-              case Deleted(path, count) =>
-                logger.trace(s"$path was deleted, not requesting refresh")
-              case Modified(path, count) =>
-                refreshAsset(path, "modified")
-              case Overflow(count)                         => logger.trace("overflow")
-              case NonStandard(event, registeredDirectory) => logger.trace("non-standard")
-
-        }
-    }
-    .compile
-    .drain
-    .background
+): ResourceIO[Unit] =
+  watchDirectory(staticDir, quiet = 100.millis) {
+    changed =>
+      val (styles, others) = changed.toList.map(_.getFileName.toString).partition(_.endsWith(".css"))
+      val reload = !onlyStyles && others.exists(!_.endsWith(".less"))
+      logger.debug(s"[staticWatcher] changed in $staticDir: ${changed.mkString(", ")}") >>
+        styles.distinct.traverse_(assetRefreshTopic.publish1) >>
+        refreshTopic.publish1(()).whenA(reload)
+  }(logger)
 
 end staticWatcher
 
@@ -107,65 +72,58 @@ def updateMapRef(stringPath: fs2.io.file.Path, mr: Ref[IO, Map[String, String]])
         logger.trace(s"Updated hashes $newMap") *> mr.set(newMap)
     )
 
-private def fileWatcher(
-    stringPath: fs2.io.file.Path,
-    mr: Ref[IO, Map[String, String]],
-    linkingTopic: Topic[IO, Unit],
-    refreshTopic: Topic[IO, Unit],
-    inMemoryFiles: Option[ConcurrentHashMap[String, Array[Byte]]] = None
-)(logger: Scribe[IO]): ResourceIO[Unit] =
-  linkingTopic
-    .subscribe(10)
-    .evalMap {
-      _ =>
-        val update =
-          logger.debug("[fileWatcher] linkingTopic fired — updating hash map then publishing to refreshTopic") >>
-            (inMemoryFiles match
-              case Some(files) =>
-                logger.debug("[fileWatcher] Rebuilding in-memory content-hashed files from disk") >>
-                  ContentHasher
-                    .buildInMemoryHashedFiles(stringPath)(logger)
-                    .flatMap {
-                      hashed =>
-                        // Add the new files before dropping stale ones, so requests never see an empty map
-                        IO {
-                          files.putAll(hashed.files.asJava)
-                          files.keySet.retainAll(hashed.files.keySet.asJava)
-                        } >> mr.set(hashed.importMap)
-                    }
-              case None =>
-                updateMapRef(stringPath, mr)(logger)) >>
-            logger.debug("[fileWatcher] hash map updated — publishing to refreshTopic") >>
-            refreshTopic.publish1(()).void
-        // The build tool can still be moving files around. Carry on: an error here would end the stream, and with it live
-        // reload for the rest of the session.
-        update.handleErrorWith(
-          e =>
-            logger.error(s"[fileWatcher] couldn't read the build output in $stringPath, waiting for the next build: $e")
-        )
-    }
-    .compile
-    .drain
-    .background
-    .void
-end fileWatcher
-
-/** Publishes to `linkingTopic` when something else has built the app into `outDir`. A build writes many files, so this
-  * waits until they have stopped changing.
+/** Reads the linker output in `outDir` again, and replaces `files` (see [[ContentHasher.buildInMemoryHashedFiles]]) and
+  * the module names in `mr` with the result.
   */
-private[sjsls] def outDirWatcher(outDir: Path, linkingTopic: Topic[IO, Unit])(logger: Scribe[IO]): ResourceIO[Unit] =
-  Watcher
-    .default[IO]
-    .evalTap(_.watch(outDir.toNioPath))
+private[sjsls] def rebuildInMemoryFiles(
+    outDir: Path,
+    files: ConcurrentHashMap[String, Array[Byte]],
+    mr: Ref[IO, Map[String, String]]
+)(logger: Scribe[IO]): IO[Unit] =
+  ContentHasher
+    .buildInMemoryHashedFiles(outDir)(logger)
+    .flatMap {
+      hashed =>
+        // Add the new files before dropping stale ones, so requests never see an empty map
+        IO {
+          files.putAll(hashed.files.asJava)
+          files.keySet.retainAll(hashed.files.keySet.asJava)
+        } >> mr.set(hashed.importMap)
+    }
+
+/** After every build, brings what we know about its output up to date with `update`, and only then tells browsers. */
+private[sjsls] def refreshAfterBuild(
+    update: IO[Unit],
+    builtTopic: Topic[IO, Unit],
+    refreshTopic: Topic[IO, Unit]
+)(logger: Scribe[IO]): ResourceIO[Unit] =
+  builtTopic
+    .subscribeAwait(10)
     .flatMap(
-      _.events(100.millis)
-        .debounce(300.millis)
-        .evalMap(e => logger.debug(s"[outDirWatcher] build output changed: $e") >> linkingTopic.publish1(()))
+      _.evalMap {
+          _ =>
+            val refresh = logger.debug("[refreshAfterBuild] new build, updating the file hashes") >>
+              update >>
+              logger.debug("[refreshAfterBuild] file hashes updated, refreshing browsers") >>
+              refreshTopic.publish1(()).void
+            // The build tool can still be moving files around. Carry on: an error here would end the stream, and with it
+            // live reload for the rest of the session.
+            refresh.handleErrorWith(
+              e => logger.error(s"[refreshAfterBuild] couldn't read the build output, waiting for the next build: $e")
+            )
+        }
         .compile
         .drain
         .background
         .void
     )
+end refreshAfterBuild
+
+/** Publishes to `builtTopic` when something else has built the app into `outDir`. */
+private[sjsls] def outDirWatcher(outDir: Path, builtTopic: Topic[IO, Unit])(logger: Scribe[IO]): ResourceIO[Unit] =
+  watchDirectory(outDir, quiet = 300.millis)(
+    changed => logger.debug(s"[outDirWatcher] ${changed.size} files built") >> builtTopic.publish1(()).void
+  )(logger)
 
 def updateMapRefFromMemory(
     files: ConcurrentHashMap[String, Array[Byte]],

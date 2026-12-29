@@ -25,8 +25,6 @@ import cats.syntax.all.*
 import _root_.io.circe.Json
 import _root_.io.circe.syntax.EncoderOps
 
-// TODO: Test that the map of hashes is updated, when an external build tool is responsible for refresh pulses
-
 private def devToolsRoute(workspace: Option[(String, String)]): HttpRoutes[IO] =
   workspace match
     case None               => HttpRoutes.empty[IO]
@@ -37,6 +35,9 @@ private def devToolsRoute(workspace: Option[(String, String)]): HttpRoutes[IO] =
           Ok(json, `Content-Type`(MediaType.application.json))
       }
 
+/** @param traceRequests
+  *   log every request and response, bodies included, at trace level. Expensive, whether or not the logger shows them.
+  */
 def routes[F[_]: Files: MonadThrow](
     stringPath: String,
     refreshTopic: Topic[IO, Unit],
@@ -46,13 +47,14 @@ def routes[F[_]: Files: MonadThrow](
     ref: Ref[IO, Map[String, String]],
     clientRoutingPrefix: Option[String],
     injectPreloads: Boolean,
-    buildTool: BuildTool,
     devToolsWorkspace: Option[(String, String)] = None,
     inMemoryFiles: Option[ConcurrentHashMap[String, Array[Byte]]] = None,
-    pageBuild: Option[PageBuild] = None
+    pageBuild: Option[PageBuild] = None,
+    traceRequests: Boolean = false
 )(logger: Scribe[IO]): Resource[IO, HttpRoutes[IO]] =
 
-  val traceLogger = traceLoggerMiddleware(logger)
+  val traceLogger: HttpRoutes[IO] => HttpRoutes[IO] =
+    if traceRequests then traceLoggerMiddleware(logger) else identity
   val zdt = ZonedDateTime.now()
 
   val linkedAppWithCaching: HttpRoutes[IO] = inMemoryFiles match
@@ -78,11 +80,7 @@ def routes[F[_]: Files: MonadThrow](
         refreshRoutes(
           refreshTopic,
           assetRefreshTopic,
-          buildTool,
-          fs2.io.file.Path(stringPath),
-          ref,
           logger,
-          inMemoryFiles,
           pageBuild
         )
       )

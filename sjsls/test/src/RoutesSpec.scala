@@ -150,8 +150,7 @@ class RoutesSuite extends CatsEffectSuite:
         fileToHashRef <- Ref[IO].of(Map.empty[String, String]).toResource
         linkingTopic <- Topic[IO, Unit].toResource
         refreshTopic <- Topic[IO, Unit].toResource
-        _ <- fileWatcher(fs2.io.file.Path(tempDir.toString), fileToHashRef, linkingTopic, refreshTopic)(logger)
-        _ <- IO.sleep(200.millis).toResource // wait for watcher to start
+        _ <- refreshAfterBuild(updateMapRef(tempDir.toFs2, fileToHashRef)(logger), linkingTopic, refreshTopic)(logger)
         _ <- updateMapRef(tempDir.toFs2, fileToHashRef)(logger).toResource
         _ <- IO.blocking(os.write.over(tempDir / "test.js", "const hi = 'bye, world'")).toResource
         _ <- linkingTopic.publish1(()).toResource
@@ -208,8 +207,7 @@ class RoutesSuite extends CatsEffectSuite:
           HttpRoutes.empty[IO],
           fileToHashRef,
           Some("app"),
-          false,
-          ScalaCli()
+          false
         )(logger)
       yield errorActionFor(theseRoutes, aLogger).orNotFound
 
@@ -282,8 +280,7 @@ class RoutesSuite extends CatsEffectSuite:
             HttpRoutes.empty[IO],
             fileToHashRef,
             None,
-            false,
-            ScalaCli()
+            false
           )(logger)
         yield theseRoutes.orNotFound
 
@@ -316,8 +313,7 @@ class RoutesSuite extends CatsEffectSuite:
           HttpRoutes.empty[IO],
           fileToHashRef,
           None,
-          false,
-          ScalaCli()
+          false
         )(logger)
       yield theseRoutes.orNotFound
 
@@ -351,8 +347,7 @@ class RoutesSuite extends CatsEffectSuite:
             HttpRoutes.empty[IO],
             fileToHashRef,
             None,
-            false,
-            ScalaCli()
+            false
           )(logger)
         yield theseRoutes.orNotFound
 
@@ -388,8 +383,7 @@ class RoutesSuite extends CatsEffectSuite:
             HttpRoutes.empty[IO],
             fileToHashRef,
             Some("app"),
-            false,
-            ScalaCli()
+            false
           )(logger)
         yield theseRoutes.orNotFound
 
@@ -420,8 +414,7 @@ class RoutesSuite extends CatsEffectSuite:
             HttpRoutes.empty[IO],
             fileToHashRef,
             None,
-            false,
-            ScalaCli()
+            false
           )(logger)
         yield theseRoutes.orNotFound
 
@@ -471,8 +464,7 @@ class RoutesSuite extends CatsEffectSuite:
           HttpRoutes.empty[IO],
           fileToHashRef,
           None,
-          false,
-          ScalaCli()
+          false
         )(logger)
       yield (theseRoutes.orNotFound, logger, modifedAt)
 
@@ -523,8 +515,7 @@ class RoutesSuite extends CatsEffectSuite:
           HttpRoutes.empty[IO],
           fileToHashRef,
           None,
-          false,
-          ScalaCli()
+          false
         )(logger)
       yield theseRoutes.orNotFound
 
@@ -557,8 +548,7 @@ class RoutesSuite extends CatsEffectSuite:
           HttpRoutes.empty[IO],
           fileToHashRef,
           None,
-          false,
-          NoBuildTool()
+          false
         )(logger)
       yield (theseRoutes.orNotFound, logger)
 
@@ -596,8 +586,7 @@ class RoutesSuite extends CatsEffectSuite:
         HttpRoutes.empty[IO],
         fileToHashRef,
         Some("app"),
-        false,
-        ScalaCli()
+        false
       )(logger)
     yield theseRoutes.orNotFound
 
@@ -733,13 +722,10 @@ class RoutesSuite extends CatsEffectSuite:
       refreshPub <- Topic[IO, Unit].toResource
       assetRefreshPub <- Topic[IO, String].toResource
     yield (refreshPub, assetRefreshPub, fileToHashRef, logger)).use {
-      case (refreshPub, assetRefreshPub, fileToHashRef, logger) =>
+      case (refreshPub, assetRefreshPub, _, logger) =>
         val theseRoutes = refreshRoutes(
           refreshPub,
           assetRefreshPub,
-          NoBuildTool(),
-          fs2.io.file.Path("/tmp"),
-          fileToHashRef,
           logger
         )
         val served = theseRoutes.orNotFound
@@ -788,7 +774,6 @@ class DevToolsRouteSuite extends CatsEffectSuite:
         fileToHashRef,
         None,
         false,
-        NoBuildTool(),
         workspace
       )(logger)
     yield Client.fromHttpApp(theseRoutes.orNotFound)

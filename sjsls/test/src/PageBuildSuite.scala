@@ -53,7 +53,7 @@ class PageBuildSuite extends CatsEffectSuite:
         )
   end Server
 
-  private def server(index: Option[IndexHtmlConfig], buildTool: BuildTool): Resource[IO, Server] =
+  private def server(index: Option[IndexHtmlConfig]): Resource[IO, Server] =
     for
       refresh <- Topic[IO, Unit].toResource
       assets <- Topic[IO, String].toResource
@@ -69,31 +69,28 @@ class PageBuildSuite extends CatsEffectSuite:
         modules,
         Some("/app"),
         false,
-        buildTool,
         pageBuild = Some(build)
       )(scribe.cats[IO])
     yield Server(app, refresh, build)
 
   private def connect(id: String): Uri = uri"/refresh/v1/sse".withQueryParam("build", id)
 
-  for (name, tool) <- List("scala-cli" -> ScalaCli(), "no build tool" -> NoBuildTool()) do
-    test(s"$name: a page from before a build is refreshed when it connects, and the page after it isn't") {
-      server(None, tool).use {
-        s =>
-          for
-            stale <- s.pageId(uri"/")
-            _ <- assertIO(s.refreshedOnConnect(connect(stale)), false, "nothing has been built since")
-            _ <- s.rebuild
-            _ <- assertIO(s.refreshedOnConnect(connect(stale)), true, "missed a build")
-            fresh <- s.pageId(uri"/")
-            _ <- assertIO(s.refreshedOnConnect(connect(fresh)), false, "a refreshed page must not refresh again")
-          yield ()
-      }
+  test("a page from before a build is refreshed when it connects, and the page after it isn't") {
+    server(None).use {
+      s =>
+        for
+          stale <- s.pageId(uri"/")
+          _ <- assertIO(s.refreshedOnConnect(connect(stale)), false, "nothing has been built since")
+          _ <- s.rebuild
+          _ <- assertIO(s.refreshedOnConnect(connect(stale)), true, "missed a build")
+          fresh <- s.pageId(uri"/")
+          _ <- assertIO(s.refreshedOnConnect(connect(fresh)), false, "a refreshed page must not refresh again")
+        yield ()
     }
-  end for
+  }
 
   test("a page that doesn't say which build it is from is left alone") {
-    server(None, ScalaCli()).use(s => s.rebuild >> assertIO(s.refreshedOnConnect(uri"/refresh/v1/sse"), false))
+    server(None).use(s => s.rebuild >> assertIO(s.refreshedOnConnect(uri"/refresh/v1/sse"), false))
   }
 
   test("every page the server renders carries the id of the current build") {
@@ -112,7 +109,7 @@ class PageBuildSuite extends CatsEffectSuite:
             IO.unit
           ) {
             (acc, index) =>
-              acc >> server(index, ScalaCli()).use {
+              acc >> server(index).use {
                 s =>
                   s.rebuild >> s
                     .build

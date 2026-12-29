@@ -19,6 +19,7 @@ import mill.scalajslib.api.ESModuleImportMapping
 import mill.scalajslib.api.ModuleKind
 import mill.scalajslib.api.ModuleSplitStyle
 import mill.scalajslib.api.Report
+import mill.scalajslib.config.SignedPathRef
 import mill.scalajslib.config.SjslsScalaJSConfigModule
 
 /** Base Mill plugin trait for Scala.js applications served by sjsls during development.
@@ -43,10 +44,11 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
   /** Set by [[pulseOnRefresh]] when there is a new link, and cleared by [[siteGen]] once it has told browsers. */
   private lazy val refreshPending = new java.util.concurrent.atomic.AtomicBoolean(false)
 
-  /** The files in the site [[siteGen]] last told browsers about, apart from the styles, which are refreshed on their
-    * own.
+  /** The assets [[siteGen]] last copied into the site, with their modification times and sizes. `None` until it has
+    * done so in this process.
     */
-  private lazy val lastSite = new java.util.concurrent.atomic.AtomicReference(Map.empty[os.SubPath, Int])
+  private lazy val copiedAssets =
+    new java.util.concurrent.atomic.AtomicReference(Option.empty[Map[os.SubPath, (Long, Long)]])
 
   override def moduleKind: Simple[ModuleKind] = ModuleKind.ESModule
 
@@ -61,14 +63,15 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
     head(
       meta(charset := "utf-8"),
       meta(name := "viewport", content := "width=device-width, initial-scale=1"),
-      title := titleString,
+      tag("title")(titleString),
       externalStylesheets().map {
         hrefLink =>
           link(href := hrefLink, rel := "stylesheet")
       },
       link(rel := "icon", href := "data:image/png;base64,iVBORw0KGgo="), // avoid favicon error
-      if hasLess then script(src := lessScriptUrl) else frag(),
+      // The link before the script, which looks for the page's stylesheets as soon as it runs
       if hasLess then link(rel := "stylesheet/less", href := "/index.less", `type` := "text/css") else frag(),
+      if hasLess then script(src := lessScriptUrl) else frag(),
       if stylesAutoRefresh() && hasLess then script("less.watch();") else frag()
     ).render
   }
@@ -203,12 +206,23 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
     */
   def withStyles = Task(true)
 
-  /** Whether LESS assets should auto-refresh in the browser without a full page reload. */
+  /** Whether the page should also look for changes to its LESS every second (`less.watch()`). It doesn't need to in
+    * development, where an edit to a stylesheet is applied without a page reload either way.
+    */
   def stylesAutoRefresh = Task(false)
 
-  /** Asset source rooted at [[assetsDir]]. An `index.html` in it is used as the page: see [[userIndexHtml]]. */
-  def assets = Task.Source {
-    assetsDir
+  /** Assets, from [[assetsDir]]. An `index.html` in it is used as the page: see [[userIndexHtml]].
+    *
+    * Changes are recognised by the files' modification times and sizes, see [[assetsState]]. A `Task.Source` would read
+    * all of every file on every edit, to the code too.
+    */
+  def assets: Simple[PathRef] = Task {
+    SignedPathRef(assetsDir, assetsState())
+  }
+
+  /** Changes when a file in [[assetsDir]] does. */
+  def assetsState: Simple[Int] = Task.Input {
+    ScalaJsRefreshModule.fileStates(assetsDir).hashCode
   }
 
   /** Port used by the development server. */
@@ -275,38 +289,54 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
     *
     * A page refresh is published when there is a new link, or when `index.html` or an asset other than a style changed.
     * It is published only after the site is written, as this directory is what the server serves `index.html` from.
-    * Mill clears it before this task runs, so refreshing any earlier can reload a missing page.
+    *
+    * The directory is kept between runs, and only assets which changed are copied, so that an edit to the code takes no
+    * longer with large assets.
     */
-  def siteGen = Task {
+  def siteGen = Task(persistent = true) {
     val linkReport = pulseOnRefresh()
-    if os.exists(assetsDir) then
-      os.copy(assets().path, Task.dest, mergeFolders = true, replaceExisting = true)
-      // Publish CSS asset paths for hot reload
-      val cssPaths = os
-        .walk(Task.dest)
-        .filter(p => (p.ext == "css" || p.ext == "less") && os.isFile(p))
-        .map(_.relativeTo(Task.dest).toString())
-
-      cssPaths.foreach {
-        p =>
-          Task.log.debug(s"Publishing asset refresh for $p")
-          updateAsset.publish1(p).unsafeRunSync()
-      }
+    val changedAssets = copyAssets(assets().path, Task.dest)
+    val page = os.read(indexHtml().path)
+    val pageFile = Task.dest / "index.html"
+    val pageChanged = !os.exists(pageFile) || os.read(pageFile) != page
+    if pageChanged then os.write.over(pageFile, page)
     end if
-    // After the assets, so the page wins over an `index.html` among them
-    os.copy.over(indexHtml().path, Task.dest / "index.html")
-    val site = os
-      .walk(Task.dest)
-      .filter(p => os.isFile(p) && p.ext != "css" && p.ext != "less")
-      .map(p => p.subRelativeTo(Task.dest) -> java.util.Arrays.hashCode(os.read.bytes(p)))
-      .toMap
-    val siteChanged = lastSite.getAndSet(site) != site
-    if refreshPending.getAndSet(false) || siteChanged then
+
+    val (changedStyles, otherChanges) = changedAssets.partition(ScalaJsRefreshModule.isStyle)
+    if changedStyles.nonEmpty then
+      // All of them, as the one the page links to may import the one that changed
+      os.walk(Task.dest)
+        .filter(p => os.isFile(p) && ScalaJsRefreshModule.isStyle(p.subRelativeTo(Task.dest)))
+        .map(_.relativeTo(Task.dest).toString())
+        .foreach {
+          p =>
+            Task.log.debug(s"Publishing asset refresh for $p")
+            updateAsset.publish1(p).unsafeRunSync()
+        }
+    end if
+    if refreshPending.getAndSet(false) || pageChanged || otherChanges.nonEmpty then
       Task.log.debug("publish update")
       updateServer.publish1(()).unsafeRunSync()
     end if
     (Task.dest.toString(), linkReport.dest.path.toString())
   }
+
+  /** Make `site` hold the files in [[assets]], apart from an `index.html`, which isn't served as it is. Returns the
+    * ones which were added, changed or removed.
+    */
+  private def copyAssets(from: os.Path, site: os.Path): Set[os.SubPath] =
+    val before = copiedAssets.getAndSet(None) // so that everything is copied again, should this fail
+    if before.isEmpty then os.list(site).foreach(os.remove.all)
+    end if
+    val copied = before.getOrElse(Map.empty)
+    val now = ScalaJsRefreshModule.fileStates(from).removed(os.sub / "index.html")
+    val removed = copied.keySet -- now.keySet
+    removed.foreach(p => os.remove.all(site / p))
+    val changed = now.collect { case (p, state) if !copied.get(p).contains(state) || !os.exists(site / p) => p }
+    changed.foreach(p => os.copy.over(from / p, site / p, createFolders = true))
+    copiedAssets.set(Some(now))
+    removed ++ changed
+  end copyAssets
 
   /** Build the live-server configuration used by [[serve]].
     *
@@ -368,6 +398,22 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
 end ScalaJsRefreshModule
 
 object ScalaJsRefreshModule:
+
+  /** The files in `dir` and below it, with their modification times and sizes. */
+  private[sjsls] def fileStates(dir: os.Path): Map[os.SubPath, (Long, Long)] =
+    if !os.exists(dir) then Map.empty
+    else
+      os.walk(dir)
+        .filter(os.isFile(_))
+        .map {
+          p =>
+            val stat = os.stat(p)
+            p.subRelativeTo(dir) -> (stat.mtime.to(java.util.concurrent.TimeUnit.NANOSECONDS), stat.size)
+        }
+        .toMap
+
+  /** Whether browsers can apply a change to `file` without reloading the page. */
+  private[sjsls] def isStyle(file: os.SubPath): Boolean = file.ext == "css" || file.ext == "less"
 
   /** Point `src`/`href` references to the modules in `renames` (original name -> new name) at their new names. */
   def rewriteModuleReferences(html: String, renames: Map[String, String]): String =

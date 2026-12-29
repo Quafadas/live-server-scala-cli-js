@@ -28,6 +28,21 @@ class ScaffoldSpec extends CatsEffectSuite:
         assert(indexLessExists, "assets/index.less was not created")
   }
 
+  tmpFixture.test("scaffoldProject leaves existing work alone") {
+    tmpDir =>
+      val mine = os.Path((tmpDir / "myapp").toString) / "project.scala"
+      for
+        _ <- IO.blocking(os.write(mine, "// my work", createFolders = true))
+        exitCode <- scaffoldProject("myapp", Some(tmpDir))
+        after <- IO.blocking(os.read(mine))
+        written <- IO.blocking(os.list(mine / os.up).map(_.last))
+      yield
+        assertEquals(exitCode, cats.effect.ExitCode.Error)
+        assertEquals(after, "// my work")
+        assertEquals(written, Seq("project.scala"))
+      end for
+  }
+
   tmpFixture.test("scaffolded importMap.json contains the ms import") {
     tmpDir =>
       for

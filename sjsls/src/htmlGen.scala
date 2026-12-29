@@ -93,6 +93,7 @@ private def lessStyle(withStyles: Boolean, stylesRefresh: Boolean): Seq[Modifier
 
 val refreshScript = script(raw("""const build = document.querySelector('meta[name="sjsls-build"]')?.content;
 const sse = new EventSource('/refresh/v1/sse' + (build ? '?build=' + encodeURIComponent(build) : ''));
+let lessRefresh;
 sse.addEventListener('message', (e) => {
   const msg = JSON.parse(e.data)
 
@@ -104,6 +105,11 @@ sse.addEventListener('message', (e) => {
 
   if ('AssetRefresh' in msg) {
     const path = msg.AssetRefresh.path;
+    if (path.endsWith('.less')) {
+      // Every LESS file is announced, as one can import another. Compile them again once.
+      clearTimeout(lessRefresh);
+      lessRefresh = setTimeout(() => window.less?.refresh?.(true)?.catch(() => {}), 50);
+    }
     const links = document.querySelectorAll('link[rel="stylesheet"]');
     links.forEach(link => {
       if (link.href.includes(path)) {

@@ -24,6 +24,9 @@ import cats.syntax.all.*
   *   - SPA
   *   - staticAssetRoutes
   *
+  * A script, WASM or source map at the root which the appRoutes don't have can be a static asset, such as a service
+  * worker. It is never a client side route, so if it isn't there either it is not found.
+  *
   * @param clientSpaRoutes
   *   \- The frontend will be served below this route. It will normally return your index.html. For example, if you
   *   provide "spa" here, then all these requests; "/spa", "/spa/", "/spa/something", "/spa/something?query=string" will
@@ -57,7 +60,11 @@ def frontendRoutes[F[_]](
     appRoutes: Option[HttpRoutes[F]]
 )(using f: Monad[F]): HttpRoutes[F] =
 
-  val spaRoutes2: HttpRoutes[F] = clientSpaRoutes.map(s => Router(s)).getOrElse(HttpRoutes.empty[F])
+  val spaRoutes2: HttpRoutes[F] = clientSpaRoutes.fold(HttpRoutes.empty[F]) {
+    s =>
+      val spa = Router(s)
+      Kleisli(req => if isAppFile(req) then OptionT.none else spa(req))
+  }
   val staticAssetRoutes2: HttpRoutes[F] = staticAssetRoutes.getOrElse(HttpRoutes.empty[F])
   val appRoutes2: HttpRoutes[F] = appRoutes.getOrElse(HttpRoutes.empty[F])
 

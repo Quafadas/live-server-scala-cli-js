@@ -128,21 +128,30 @@ With
 cs launch io.github.quafadas::sjsls:@VERSION@ -- --path-to-index-html fully/qualified/path/to/assets
 ```
 
-Note: if you're brining your own html, drop the `--styles` flag - reference `index.less` from your html and read [docs](https://lesscss.org) to get it working in browser.
+Note: if you're brining your own html, drop the `--styles-dir` flag - reference `index.less` from your html and read [docs](https://lesscss.org) to get it working in browser.
 
 ***
-You need to include this javascript script tag in the body html - otherwise no page refresh.
+You need to include this javascript script tag in the body html - otherwise neither the page nor its CSS is refreshed.
 
-```
+```html
 <script>
     const build = document.querySelector('meta[name="sjsls-build"]')?.content;
     const sse = new EventSource("/refresh/v1/sse" + (build ? "?build=" + encodeURIComponent(build) : ""));
     sse.addEventListener("message", (e) => {
-    const msg = JSON.parse(e.data);
+        const msg = JSON.parse(e.data);
 
-    if ("KeepAlive" in msg) console.log("KeepAlive");
+        if ("PageRefresh" in msg) location.reload();
 
-    if ("PageRefresh" in msg) location.reload();
+        // A stylesheet changed: load it again without reloading the page
+        if ("AssetRefresh" in msg) {
+            document.querySelectorAll('link[rel="stylesheet"]').forEach((link) => {
+                if (link.href.includes(msg.AssetRefresh.path)) {
+                    const url = new URL(link.href);
+                    url.searchParams.set("t", Date.now());
+                    link.href = url.toString();
+                }
+            });
+        }
     });
 </script>
 ```
@@ -184,18 +193,4 @@ C:\temp\live-server-scala-cli-js> cs launch io.github.quafadas::sjsls:@VERSION@ 
 
 If your build tool writes the JS to a different directory than the page, add `--out-dir path/to/its/output`. The page is refreshed when something in either directory changes.
 
-You need to include this javascript script tag in the body html - otherwise no page refresh.
-
-```html
-<script>
-    const build = document.querySelector('meta[name="sjsls-build"]')?.content;
-    const sse = new EventSource("/refresh/v1/sse" + (build ? "?build=" + encodeURIComponent(build) : ""));
-    sse.addEventListener("message", (e) => {
-    const msg = JSON.parse(e.data);
-
-    if ("KeepAlive" in msg) console.log("KeepAlive");
-
-    if ("PageRefresh" in msg) location.reload();
-    });
-</script>
-```
+Your pages need the script from [above](#stop-generating-my-html-i-want-to-bring-my-own) - otherwise no page refresh.
