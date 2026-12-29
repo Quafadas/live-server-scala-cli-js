@@ -126,7 +126,7 @@ class ContentHasherSuite extends CatsEffectSuite:
     val entries = Map("main.js" -> "main.0123456789abcdef.js", "internal-a.js" -> "internal_a.fedcba9876543210.js")
     for
       ref <- cats.effect.Ref[IO].of(entries)
-      html <- vanillaTemplate(false, ref, false, false, Some("/main.js"), None).map(_.render)
+      html <- vanillaTemplate(false, ref, false, false, Some("/main.js"), None, None).map(_.render)
     yield
       assert(html.contains(importMapScript(entries, "/")), html)
       assert(html.contains("""<script src="/main.0123456789abcdef.js" type="module">"""), html)
@@ -137,7 +137,7 @@ class ContentHasherSuite extends CatsEffectSuite:
   test("No import map is rendered for unhashed (on disk) output") {
     for
       ref <- cats.effect.Ref[IO].of(Map("main.js" -> "d41d8cd98f00b204e9800998ecf8427e"))
-      html <- vanillaTemplate(false, ref, false, false, Some("/main.js"), None).map(_.render)
+      html <- vanillaTemplate(false, ref, false, false, Some("/main.js"), None, None).map(_.render)
     yield
       assert(!html.contains("importmap"), html)
       assert(html.contains("""<script src="/main.js" type="module">"""), html)

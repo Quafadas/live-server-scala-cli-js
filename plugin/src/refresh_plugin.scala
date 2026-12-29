@@ -137,35 +137,7 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
     * `PageRefresh` triggers a full reload. `AssetRefresh` forces stylesheet cache-busting so CSS and LESS changes can
     * be applied without navigating away from the page.
     */
-  def refreshScript: String =
-    script(
-      raw("""
-        |const sse = new EventSource('/refresh/v1/sse');
-        |sse.addEventListener('message', (e) => {
-        |  const msg = JSON.parse(e.data)
-        |  if ('KeepAlive' in msg)
-        |      console.log("KeepAlive")
-        |
-        |  if ('PageRefresh' in msg) {
-        |    console.log("PageRefresh @ " + new Date().toISOString());
-        |    location.reload();
-        |  }
-        |
-        |  if ('AssetRefresh' in msg) {
-        |    const path = msg.AssetRefresh.path;
-        |    const links = document.querySelectorAll('link[rel="stylesheet"]');
-        |    links.forEach(link => {
-        |      if (link.href.includes(path)) {
-        |        const url = new URL(link.href);
-        |        url.searchParams.set('t', Date.now());
-        |        link.href = url.toString();
-        |      }
-        |    });
-        |  }
-        |
-        |});
-        |""".stripMargin)
-    ).render
+  def refreshScript: String = io.github.quafadas.sjsls.refreshScript.render
 
   /** Your own page, `index.html` in [[assetsDir]], when there is one. It is served in place of the generated page; see
     * [[userPageHtml]] for what is changed in it.

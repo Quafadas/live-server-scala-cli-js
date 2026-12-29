@@ -24,7 +24,8 @@ def buildSpaRoute(
     indexOpts: Option[IndexHtmlConfig],
     modules: Ref[IO, Map[String, String]],
     zdt: ZonedDateTime,
-    injectPreloads: Boolean
+    injectPreloads: Boolean,
+    pageBuild: Option[PageBuild] = None
 )(
     logger: Scribe[IO]
 )(using
@@ -36,7 +37,7 @@ def buildSpaRoute(
       StaticHtmlMiddleware(
         HttpRoutes.of[IO] {
           case req @ GET -> _ =>
-            vanillaTemplate(false, modules, injectPreloads, false, Some("/main.js"), None).map: html =>
+            vanillaTemplate(false, modules, injectPreloads, false, Some("/main.js"), None, pageBuild).map: html =>
               Response[IO]().withEntity(html)
 
         },
@@ -55,7 +56,8 @@ def buildSpaRoute(
               injectPreloads,
               isLess,
               Some("/main.js"),
-              if isLess then None else Some(s"/$styleFile")
+              if isLess then None else Some(s"/$styleFile"),
+              pageBuild
             ).map: html =>
               Response[IO]().withEntity(html)
         },
@@ -67,6 +69,6 @@ def buildSpaRoute(
       // Served as `/` is. The import map in this page changes on every link, and the template's mtime doesn't, so
       // validating against the template would 304 a reload onto the previous build's modules.
       HttpRoutes.of[IO] {
-        case GET -> _ => serveIndexHtml(dir, modules, injectPreloads)
+        case GET -> _ => serveIndexHtml(dir, modules, injectPreloads, pageBuild)
       }
 end buildSpaRoute

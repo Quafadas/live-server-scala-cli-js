@@ -29,6 +29,7 @@ object ProxyConfig:
 
   case class Server(
       listen: Port,
+      // Host names to answer to, as well as any IP address. Empty means every name.
       serverNames: List[String],
       locations: List[Location]
   )

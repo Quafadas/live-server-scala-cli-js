@@ -165,6 +165,7 @@ object LiveServer extends IOApp:
         .drain
         .background
         .void
+      pageBuild <- PageBuild.track(refreshTopic)
       assetRefreshTopic <- lsc
         .customAssetRefresh
         .fold(Topic[IO, String])(
@@ -216,7 +217,7 @@ object LiveServer extends IOApp:
             CliValidationError("path-to-index-html and styles-dir can't be defined at the same time")
           )
 
-      proxyConf2 <- proxyConf(lsc.proxyPortTarget, lsc.proxyPathMatchPrefix)
+      proxyConf2 <- proxyConf(lsc.proxyPortTarget, lsc.proxyPathMatchPrefix, anyHostName = !isLoopback(lsc.host))
       proxyRoutes: HttpRoutes[IO] = makeProxyRoutes(client, proxyConf2)(logger)
 
       _ <- buildRunner(
@@ -275,7 +276,8 @@ object LiveServer extends IOApp:
         lsc.injectPreloads,
         lsc.buildTool,
         effectiveDevToolsWorkspace,
-        effectiveInMemoryFiles
+        effectiveInMemoryFiles,
+        Some(pageBuild)
       )(logger)
 
       _ <- (cliHashed, effectiveInMemoryFiles) match

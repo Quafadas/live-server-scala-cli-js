@@ -24,7 +24,8 @@ private def generatedIndexHtml(
     injectCssFile: Option[String],
     modules: Ref[IO, Map[String, String]],
     zdt: ZonedDateTime,
-    attemptPreload: Boolean
+    attemptPreload: Boolean,
+    pageBuild: Option[PageBuild]
 )(
     logger: Scribe[IO]
 ) =
@@ -38,7 +39,8 @@ private def generatedIndexHtml(
             attemptPreload,
             injectStyles,
             Some("/main.js"),
-            injectCssFile
+            injectCssFile,
+            pageBuild
           ).flatMap: html =>
             userBrowserCacheHeaders(Response[IO]().withEntity(html).withStatus(Status.Ok), zdt, injectStyles)
 
@@ -49,8 +51,16 @@ private def generatedIndexHtml(
     StaticHtmlMiddleware(
       HttpRoutes.of[IO] {
         case GET -> Root / "index.html" =>
-          vanillaTemplate(injectStyles, modules, attemptPreload, injectStyles, Some("/main.js"), injectCssFile).flatMap:
-            html => userBrowserCacheHeaders(Response[IO]().withEntity(html).withStatus(Status.Ok), zdt, injectStyles)
+          vanillaTemplate(
+            injectStyles,
+            modules,
+            attemptPreload,
+            injectStyles,
+            Some("/main.js"),
+            injectCssFile,
+            pageBuild
+          ).flatMap: html =>
+            userBrowserCacheHeaders(Response[IO]().withEntity(html).withStatus(Status.Ok), zdt, injectStyles)
 
       },
       injectStyles,
@@ -76,7 +86,8 @@ private def lessStyle(withStyles: Boolean, stylesRefresh: Boolean): Seq[Modifier
     )
   else Seq.empty
 
-val refreshScript = script(raw("""const sse = new EventSource('/refresh/v1/sse');
+val refreshScript = script(raw("""const build = document.querySelector('meta[name="sjsls-build"]')?.content;
+const sse = new EventSource('/refresh/v1/sse' + (build ? '?build=' + encodeURIComponent(build) : ''));
 sse.addEventListener('message', (e) => {
   const msg = JSON.parse(e.data)
 
@@ -152,12 +163,13 @@ end importMapScript
 private def injectImportMap(ref: Ref[IO, Map[String, String]], template: String): IO[String] =
   importMapEntries(ref).map {
     entries =>
-      val headOpen = "(?i)<head[^>]*>".r.findFirstMatchIn(template)
-      (headOpen, entries.isEmpty || template.contains("importmap")) match
-        case (Some(m), false) => template.patch(m.end, importMapScript(entries, "/"), 0)
-        case _                => template
-      end match
+      if entries.isEmpty || template.contains("importmap") then template
+      else insertAfterHeadOpen(template, importMapScript(entries, "/"))
   }
+
+/** Insert `fragment` straight after the opening `<head>` tag. A page without one is left alone. */
+private def insertAfterHeadOpen(template: String, fragment: String): String =
+  """(?i)<head(\s[^>]*)?>""".r.findFirstMatchIn(template).fold(template)(m => template.patch(m.end, fragment, 0))
 
 def vanillaTemplate(
     styles: Boolean,
@@ -166,7 +178,7 @@ def vanillaTemplate(
     injectStyleSheet: Option[String] = None
 ): String =
   val r = Ref.of[IO, Map[String, String]](Map.empty)
-  r.flatMap(rf => vanillaTemplate(styles, rf, false, stylesRefresh, injectMain, injectStyleSheet).map(_.render))
+  r.flatMap(rf => vanillaTemplate(styles, rf, false, stylesRefresh, injectMain, injectStyleSheet, None).map(_.render))
     .unsafeRunSync()(using cats.effect.unsafe.implicits.global)
 end vanillaTemplate
 
@@ -176,16 +188,19 @@ def vanillaTemplate(
     attemptPreload: Boolean,
     stylesRefresh: Boolean,
     injectMain: Option[String],
-    injectStyleSheet: Option[String]
+    injectStyleSheet: Option[String],
+    pageBuild: Option[PageBuild]
 ): IO[TypedTag[String]] =
 
-  (makeInternalPreloads(ref), importMapEntries(ref)).mapN: (modules, entries) =>
+  // The build id first: see PageBuild.current
+  (pageBuild.traverse(_.current), makeInternalPreloads(ref), importMapEntries(ref)).mapN: (buildId, modules, entries) =>
     html(
       head(
         meta(
           httpEquiv := "Cache-control",
           content := "no-cache, no-store, must-revalidate"
         ),
+        buildId.map(id => raw(PageBuild.meta(id))),
         if entries.nonEmpty then raw(importMapScript(entries, "/")) else (),
         if attemptPreload then modules else ()
       ),

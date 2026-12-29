@@ -5,6 +5,7 @@ import java.util.concurrent.ConcurrentHashMap
 import scala.concurrent.duration.DurationInt
 
 import org.http4s.HttpRoutes
+import org.http4s.Request
 import org.http4s.ServerSentEvent
 import org.http4s.dsl.io.*
 
@@ -23,12 +24,23 @@ def refreshRoutes(
     stringPath: fs2.io.file.Path,
     mr: Ref[IO, Map[String, String]],
     logger: Scribe[IO],
-    inMemoryFiles: Option[ConcurrentHashMap[String, Array[Byte]]] = None
+    inMemoryFiles: Option[ConcurrentHashMap[String, Array[Byte]]] = None,
+    pageBuild: Option[PageBuild] = None
 ) = HttpRoutes.of[IO] {
 
+  /** Whether the page says which build it was served from, and there has been another since. */
+  def isOutOfDate(req: Request[IO]): IO[Boolean] =
+    (req.uri.query.params.get("build"), pageBuild) match
+      case (Some(served), Some(build)) => build.current.map(_ != served)
+      case _                           => IO.pure(false)
+
   val keepAlive = fs2.Stream.fixedRate[IO](10.seconds).as(KeepAlive())
-  val refresh = refreshTopic
-    .subscribe(10)
+
+  // Subscribe before checking whether the page is out of date, so that no build can fall between the two
+  def refresh(req: Request[IO]) = fs2
+    .Stream
+    .resource(refreshTopic.subscribeAwait(10))
+    .flatMap(events => fs2.Stream.eval(isOutOfDate(req)).filter(identity).as(()) ++ events)
     .evalTap(_ => logger.debug("[refreshRoute] raw event received from refreshTopic (pre-debounce)"))
 
   val assetRefresh = assetRefreshTopic
@@ -38,11 +50,11 @@ def refreshRoutes(
 
   buildTool match
     case _: NoBuildTool =>
-      case GET -> Root / "refresh" / "v1" / "sse" =>
+      case req @ GET -> Root / "refresh" / "v1" / "sse" =>
         Ok(
           keepAlive
             .merge(
-              refresh
+              refresh(req)
                 .evalTap(
                   _ =>
                     // A different tool is responsible for linking, so we hash the files "on the fly" when an update is requested
@@ -66,10 +78,10 @@ def refreshRoutes(
             .map(msg => ServerSentEvent(Some(msg.asJson.noSpaces)))
         )
     case _ =>
-      case GET -> Root / "refresh" / "v1" / "sse" =>
+      case req @ GET -> Root / "refresh" / "v1" / "sse" =>
         Ok(
           keepAlive
-            .merge(refresh.as(PageRefresh()))
+            .merge(refresh(req).as(PageRefresh()))
             .merge(assetRefresh)
             .map(msg => ServerSentEvent(Some(msg.asJson.noSpaces)))
         )
