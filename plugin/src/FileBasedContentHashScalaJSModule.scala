@@ -291,8 +291,10 @@ object FileBasedContentHashScalaJSModule:
     * `report.dest.path` is treated as the source directory (where the Scala.js linker wrote unhashed output). Hashed
     * files are written to `destDir`.
     *
-    * Files are processed in topological order (dependency-first) so that when a file's imports are rewritten to use
-    * hashed names the hash of each rewritten file is computed on its final content.
+    * Files are processed dependency-first, so that when a file's imports are rewritten to use hashed names the hash of
+    * each rewritten file is computed on its final content. Files which import each other can't be ordered like that
+    * (e.g. a router which loads a page with `js.dynamicImport`, and a page which uses the router). They are hashed
+    * together: a change to one of them renames them all.
     */
   def applyContentHash(report: Report, destDir: os.Path): Report =
     val srcDir = report.dest.path
@@ -310,33 +312,42 @@ object FileBasedContentHashScalaJSModule:
       }
       .toMap
 
-    // Process files in topological order: dependencies come before the files that import them.
-    val sortedNames = topologicalSort(jsFiles.map(_.last).toList, fileDeps)
-
     // Accumulate originalName → hashedName as we process each file.
     val jsHashMapping = mutable.LinkedHashMap.empty[String, String]
 
-    sortedNames.foreach {
-      name =>
-        val f = srcDir / name
-        val content = os.read(f)
-
+    dependencyGroups(jsFiles.map(_.last).toList, fileDeps).foreach {
+      group =>
         // TODO: This re-wwrites across the entire file. In scalaJS, we know that these referenecs appers _only_ in the header.
         // Rewrite cross-module import references using the hashes we already know.
-        val rewrittenContent = rewriteJsReferences(content, jsHashMapping.toMap)
+        val contents = group.map(name => name -> rewriteJsReferences(os.read(srcDir / name), jsHashMapping.toMap))
 
-        // Hash the rewritten content (so the filename hash reflects the final content).
-        val hash = computeContentHash(rewrittenContent.getBytes("UTF-8"))
-        val hashedName = s"${sanitiseHashedBaseName(f.baseName)}.$hash.${f.ext}"
-        jsHashMapping(name) = hashedName
+        // Hash the rewritten content (so the filename hash reflects the final content). Within a cycle the final
+        // content isn't known yet, so each file's hash covers the whole cycle.
+        val hashOf: Map[String, String] = contents match
+          case (name, content) :: Nil if !fileDeps(name).contains(name) =>
+            Map(name -> computeContentHash(content.getBytes("UTF-8")))
+          case cycle =>
+            val all = cycle.map((name, content) => s"$name\n$content").mkString("\n")
+            cycle.map((name, _) => name -> computeContentHash(s"$name\n$all".getBytes("UTF-8"))).toMap
 
-        // Also update the sourceMappingURL comment that points to this file's own map.
-        val finalContent = rewrittenContent.replace(
-          "sourceMappingURL=" + name + ".map",
-          "sourceMappingURL=" + hashedName + ".map"
-        )
+        val hashedNames = hashOf.map {
+          (name, hash) =>
+            val f = srcDir / name
+            name -> s"${sanitiseHashedBaseName(f.baseName)}.$hash.${f.ext}"
+        }
+        group.foreach(name => jsHashMapping(name) = hashedNames(name))
 
-        os.write.over(destDir / hashedName, finalContent.getBytes("UTF-8"))
+        contents.foreach {
+          (name, content) =>
+            val hashedName = hashedNames(name)
+            val withCycle = if group.exists(fileDeps(name)) then rewriteJsReferences(content, hashedNames) else content
+            // Also update the sourceMappingURL comment that points to this file's own map.
+            val finalContent = withCycle.replace(
+              "sourceMappingURL=" + name + ".map",
+              "sourceMappingURL=" + hashedName + ".map"
+            )
+            os.write.over(destDir / hashedName, finalContent.getBytes("UTF-8"))
+        }
     }
 
     // Build full mapping including source-map file renames.
@@ -380,49 +391,48 @@ object FileBasedContentHashScalaJSModule:
     */
   def parseJsImports(content: String): Seq[String] =
     // Matches: from"./foo.js"  from "./foo.js"  import"./foo.js"  import "./foo.js"
+    // and dynamic imports: import("./foo.js")
     // Also handles no-prefix forms: from"foo.js"  from "foo.js"
     // Captures only the basename (strips the "./" prefix when present).
-    val pattern = """(?:from|import)\s*["'](?:\./)?([^"'/\s]+\.js)["']""".r
+    val pattern = """(?:from|import)\s*(?:\(\s*)?["'](?:\./)?([^"'/\s]+\.js)["']""".r
     pattern.findAllMatchIn(content).map(_.group(1)).toSeq
   end parseJsImports
 
-  /** Sort filenames topologically so each file appears after all its dependencies.
+  /** Group files which import each other, directly or through other files, and order the groups so that each comes
+    * after all the groups it imports. A file that isn't part of a cycle is a group of its own.
     *
-    * Uses Kahn's algorithm. Cycles (impossible in valid ES-module graphs) are handled gracefully by appending any
-    * remaining nodes at the end.
+    * These are the strongly connected components of the import graph, found with Kosaraju's algorithm. It keeps its own
+    * stack, as the graph can be thousands of modules deep.
     */
-  def topologicalSort(names: List[String], deps: Map[String, Set[String]]): List[String] =
-    val inDegree = mutable.Map(names.map(_ -> 0)*)
-    val adjList = mutable.Map(names.map(_ -> mutable.ListBuffer.empty[String])*)
+  def dependencyGroups(names: List[String], deps: Map[String, Set[String]]): List[List[String]] =
+    val sorted = names.sorted
+    val known = names.toSet
+    val imports = sorted.map(n => n -> deps.getOrElse(n, Set.empty).filter(known).toList.sorted).toMap
+    val importedBy = (for (n, ds) <- imports.toList; d <- ds yield d -> n).groupMap(_._1)(_._2).withDefaultValue(Nil)
 
-    for
-      (node, nodeDeps) <- deps
-      dep <- nodeDeps
-      if adjList.contains(dep)
-    do
-      adjList(dep) += node
-      inDegree(node) = inDegree(node) + 1
-    end for
+    /** The unvisited files reachable from `start`, each after the ones it leads to. */
+    def visit(start: String, edges: Map[String, List[String]], visited: mutable.Set[String]): List[String] =
+      val finished = mutable.ListBuffer.empty[String]
+      val stack = mutable.Stack.empty[(String, Iterator[String])]
+      if visited.add(start) then stack.push(start -> edges(start).iterator)
+      end if
+      while stack.nonEmpty do
+        val (node, next) = stack.top
+        next.find(visited.add) match
+          case Some(n) => stack.push(n -> edges(n).iterator)
+          case None    =>
+            finished += node
+            stack.pop()
+        end match
+      end while
+      finished.toList
+    end visit
 
-    val queue = mutable.Queue(names.filter(n => inDegree(n) == 0)*)
-    val result = mutable.ListBuffer.empty[String]
-
-    while queue.nonEmpty do
-      val node = queue.dequeue()
-      result += node
-      adjList(node).foreach {
-        neighbor =>
-          inDegree(neighbor) -= 1
-          if inDegree(neighbor) == 0 then queue.enqueue(neighbor)
-          end if
-      }
-    end while
-
-    // Append any remaining nodes (handles cycles gracefully).
-    val seen = result.toSet
-    result ++= names.filterNot(seen.contains)
-    result.toList
-  end topologicalSort
+    val seen = mutable.Set.empty[String]
+    val dependenciesFirst = sorted.flatMap(visit(_, imports, seen))
+    val grouped = mutable.Set.empty[String]
+    dependenciesFirst.reverse.map(visit(_, importedBy, grouped)).filter(_.nonEmpty).map(_.sorted).reverse
+  end dependencyGroups
 
   /** Compute a short (16 hex character) SHA-256 prefix of the given bytes. */
   def computeContentHash(bytes: Array[Byte]): String = ContentHasher.computeContentHash(bytes)

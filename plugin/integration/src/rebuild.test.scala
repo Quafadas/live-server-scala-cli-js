@@ -144,5 +144,44 @@ object RebuildTests extends TestSuite:
           end if
       }
     }
+
+    test("a release doesn't depend on output held in memory by an earlier process") {
+      object build extends TestRootModule with InMemoryFastLinkHashScalaJSModule:
+        override def scalaVersion: Simple[String] = V2.scalaVersion
+        override def scalaJSMinify = false
+        override def mvnDeps = Seq(mvn"com.raquo::laminar::${V2.laminarVersion}")
+        lazy val millDiscover = Discover[this.type]
+      end build
+
+      UnitTester(build, resourceFolder / "simple").scoped {
+        eval =>
+          def releaseFiles(): Set[String] =
+            val Right(result) = eval(build.fullLinkJS).runtimeChecked
+            os.list(result.value.dest.path).map(_.last).toSet
+          end releaseFiles
+
+          val Right(_) = eval(build.fastLinkJS).runtimeChecked
+          val devFiles = build
+            .inMemoryOutputDirectory
+            .fileNames()
+            .map(n => n -> build.inMemoryOutputDirectory.content(n))
+          val first = releaseFiles()
+          if !first.exists(_.endsWith(".js")) then fail(s"no JS in the release: $first")
+          end if
+          if devFiles != build
+              .inMemoryOutputDirectory
+              .fileNames()
+              .map(n => n -> build.inMemoryOutputDirectory.content(n))
+          then fail("the release link changed the dev server's files")
+          end if
+
+          // What a new process sees when the link is cached but hashing it isn't, e.g. because terser failed last time
+          build.inMemoryOutputDirectory.fileNames().foreach(build.inMemoryOutputDirectory.remove)
+          os.remove(eval.outPath / "fullLinkJS.json")
+          val second = releaseFiles()
+          if second != first then fail(s"the same release should have the same files. First: $first, then: $second")
+          end if
+      }
+    }
   }
 end RebuildTests

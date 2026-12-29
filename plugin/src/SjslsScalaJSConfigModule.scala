@@ -10,6 +10,7 @@ import mill.scalajslib.api
   * package.
   *
   *   - [[fullLinkModuleSplitStyle]] lets `fullLinkJS` split modules differently from `fastLinkJS`.
+  *   - `fullLinkJS` always writes to disk, even with a `customLinkerOutputDir`.
   *   - Every link first checks that `mill-libs-scalajslib-config-1` on the build classpath matches the running Mill,
   *     and fails with the fix if it doesn't, rather than with a `NoSuchMethodError` from inside the linker.
   *   - `fastLinkJS` runs once in each new Mill process, even when its inputs haven't changed: see [[linkerSession]].
@@ -39,16 +40,29 @@ trait SjslsScalaJSConfigModule extends ScalaJSConfigModule:
         checked()
         val base = scalaJSConfig().fullOptimized
         val config = fullLinkModuleSplitStyle().fold(base)(s => base.withModuleSplitStyle(toSjs(s)))
-        linkJs(
-          worker = worker.ScalaJSConfigWorkerExternalModule.scalaJSWorker(),
-          toolsClasspath = scalaJSToolsClasspath(),
-          runClasspath = runClasspath(),
-          moduleInitializers = moduleInitializers(),
-          forceOutJs = forceOutJs,
-          testBridgeInit = false,
-          importMap = scalaJSImportMap(),
-          config = config
-        )
+        // Not `linkJs`, which writes to `customLinkerOutputDir` when there is one. Mill keeps this task's result between
+        // processes, so its files must be in `Task.dest`: a link that only exists in memory is gone in the next process,
+        // and a release built from it would have no JS in it.
+        worker
+          .ScalaJSConfigWorkerExternalModule
+          .scalaJSWorker()
+          .rawLink(
+            toolsClasspath = scalaJSToolsClasspath(),
+            runClasspath = runClasspath(),
+            dest = Left(Task.dest.toIO),
+            moduleInitializers = moduleInitializers(),
+            forceOutJs = forceOutJs,
+            testBridgeInit = false,
+            importMap = scalaJSImportMap(),
+            config = config
+          )
+          .map {
+            linked =>
+              val modules = linked
+                .publicModules
+                .map(m => api.Report.Module(m.moduleID, m.jsFileName, m.sourceMapName, moduleKind()))
+              api.Report(modules, PathRef(Task.dest))
+          }
       }
     else
       val linked = super.linkTask(isFullLinkJS, forceOutJs)

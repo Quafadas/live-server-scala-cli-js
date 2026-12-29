@@ -1,11 +1,15 @@
 package io.github.quafadas.sjsls
 import org.http4s
 import org.http4s.HttpRoutes
+import org.http4s.Request
+import org.http4s.Response
 import org.http4s.StaticFile
 import org.http4s.dsl.io.*
 import org.http4s.server.Router
 
 import cats.Monad
+import cats.data.Kleisli
+import cats.data.OptionT
 import cats.effect.IO
 import cats.syntax.all.*
 
@@ -61,14 +65,37 @@ def frontendRoutes[F[_]](
 
 end frontendRoutes
 
-/** Assumes that assets are served from the server route from resources
+/** File extensions [[defaultFrontendRoutes]] serves from the classpath. */
+val frontendExtensions: Set[String] =
+  val app = "js mjs wasm map html css less webmanifest"
+  val images = "svg png jpg jpeg gif webp avif ico"
+  val fonts = "woff woff2 ttf otf eot"
+  val media = "mp3 mp4 webm"
+  List(app, images, fonts, media).flatMap(_.split(' ')).toSet
+end frontendExtensions
+
+/** Serves a frontend which is packaged at the root of the classpath, as the deployment docs describe.
+  *
+  * The rest of your backend is on the classpath too: its configuration, its classes. So only files with an extension in
+  * [[frontendExtensions]] or `extraExtensions` are served.
   *
   * @param spaPrefix
   *   \- configure the route you want the SPA to be served under
+  * @param extraExtensions
+  *   other files your frontend loads, e.g. `Set("json")`. Every file on the classpath with that extension becomes
+  *   public, including those of your backend and its dependencies.
   * @return
   */
-def defaultFrontendRoutes(spaPrefix: String = "ui") =
-  val frontendJs = org.http4s.server.staticcontent.resourceServiceBuilder[IO]("").toRoutes
+def defaultFrontendRoutes(spaPrefix: String = "ui", extraExtensions: Set[String] = Set.empty) =
+  val served = frontendExtensions ++ extraExtensions.map(_.stripPrefix(".").toLowerCase)
+  val resources = org.http4s.server.staticcontent.resourceServiceBuilder[IO]("").toRoutes
+  val frontendJs = Kleisli {
+    (req: Request[IO]) =>
+      val file = req.uri.path.segments.lastOption.fold("")(_.decoded())
+      val extension = file.drop(file.lastIndexOf('.') + 1).toLowerCase
+      if file.contains('.') && served.contains(extension) then resources(req) else OptionT.none[IO, Response[IO]]
+      end if
+  }
   val serveIndexHtmlBelowSpaPrefix = HttpRoutes.of[IO] {
     case req @ GET -> _ =>
       StaticFile.fromResource("index.html", req.some).getOrElseF(NotFound())

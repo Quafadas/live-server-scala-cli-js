@@ -12,8 +12,8 @@ import munit.FunSuite
 /** Unit tests for [[FileBasedContentHashScalaJSModule]].
   *
   * These tests exercise the pure helper methods exposed on the companion object (`computeContentHash`,
-  * `rewriteJsReferences`, `parseJsImports`, `topologicalSort`, `applyContentHash`) without requiring an actual Scala.js
-  * compilation step or any Mill infrastructure.
+  * `rewriteJsReferences`, `parseJsImports`, `dependencyGroups`, `applyContentHash`) without requiring an actual
+  * Scala.js compilation step or any Mill infrastructure.
   */
 class ContentHashScalaJSModuleSuite extends FunSuite:
 
@@ -139,6 +139,11 @@ class ContentHashScalaJSModuleSuite extends FunSuite:
     assertEquals(C.parseJsImports(content).toList, List("chunk.js"))
   }
 
+  test("parseJsImports extracts dynamic imports") {
+    val content = """const a = import("./a.js"), b = import( './b.js' );"""
+    assertEquals(C.parseJsImports(content).toList, List("a.js", "b.js"))
+  }
+
   test("parseJsImports extracts multiple imports from one file") {
     val content =
       """|import * as a from "./a.js";
@@ -158,32 +163,87 @@ class ContentHashScalaJSModuleSuite extends FunSuite:
   }
 
   // --------------------------------------------------------------------------
-  // topologicalSort
+  // dependencyGroups
   // --------------------------------------------------------------------------
 
-  test("topologicalSort: leaf comes before the file that imports it") {
-    val names = List("main.js", "chunk.js")
-    val deps = Map("main.js" -> Set("chunk.js"), "chunk.js" -> Set.empty[String])
-    val order = C.topologicalSort(names, deps)
-    assert(
-      order.indexOf("chunk.js") < order.indexOf("main.js"),
-      s"chunk.js should come before main.js, got: $order"
+  test("dependencyGroups: dependencies come before the files that import them") {
+    val deps = Map("a.js" -> Set("b.js"), "b.js" -> Set("c.js"), "c.js" -> Set.empty[String])
+    assertEquals(C.dependencyGroups(List("a.js", "b.js", "c.js"), deps), List(List("c.js"), List("b.js"), List("a.js")))
+  }
+
+  test("dependencyGroups: independent files each get a group") {
+    val deps = Map("a.js" -> Set.empty[String], "b.js" -> Set.empty[String])
+    assertEquals(C.dependencyGroups(List("a.js", "b.js"), deps).toSet, Set(List("a.js"), List("b.js")))
+  }
+
+  test("dependencyGroups: only files which import each other share a group") {
+    // main -> router <-> page -> util
+    val deps = Map(
+      "main.js" -> Set("router.js"),
+      "router.js" -> Set("page.js"),
+      "page.js" -> Set("router.js", "util.js"),
+      "util.js" -> Set.empty[String]
+    )
+    assertEquals(
+      C.dependencyGroups(deps.keys.toList, deps),
+      List(List("util.js"), List("page.js", "router.js"), List("main.js"))
     )
   }
 
-  test("topologicalSort: three-level chain") {
-    val names = List("a.js", "b.js", "c.js")
-    val deps = Map("a.js" -> Set("b.js"), "b.js" -> Set("c.js"), "c.js" -> Set.empty[String])
-    val order = C.topologicalSort(names, deps)
-    assert(order.indexOf("c.js") < order.indexOf("b.js"), s"order: $order")
-    assert(order.indexOf("b.js") < order.indexOf("a.js"), s"order: $order")
+  test("dependencyGroups: a very long chain doesn't overflow the stack") {
+    val names = List.tabulate(20000)(i => s"m$i.js")
+    val deps = names.zip(names.tail).map((a, b) => a -> Set(b)).toMap
+    assertEquals(C.dependencyGroups(names, deps).flatten, names.reverse)
   }
 
-  test("topologicalSort: independent files all appear in result") {
-    val names = List("a.js", "b.js")
-    val deps = Map("a.js" -> Set.empty[String], "b.js" -> Set.empty[String])
-    val order = C.topologicalSort(names, deps)
-    assertEquals(order.toSet, Set("a.js", "b.js"))
+  // --------------------------------------------------------------------------
+  // applyContentHash - dynamic imports
+  // --------------------------------------------------------------------------
+
+  /** Hash `files`, and check that every import in the result points at a file in it. Returns the hashed names. */
+  private def hashSite(files: (String, String)*): Set[String] =
+    val srcDir = os.temp.dir()
+    val destDir = os.temp.dir()
+    try
+      files.foreach((name, content) => os.write(srcDir / name, content))
+      C.applyContentHash(Report(Seq.empty, PathRef(srcDir)), destDir)
+      val written = os.list(destDir).map(_.last).toSet
+      assertEquals(written.size, files.size)
+      os.list(destDir)
+        .foreach {
+          f =>
+            val content = os.read(f)
+            assert(
+              !content.contains("sourceMappingURL") || content.contains(s"sourceMappingURL=${f.last}.map"),
+              content
+            )
+            C.parseJsImports(content)
+              .foreach(i => assert(written.contains(i), s"${f.last} imports $i, not in $written"))
+        }
+      written
+    finally
+      os.remove.all(srcDir)
+      os.remove.all(destDir)
+    end try
+  end hashSite
+
+  test("applyContentHash rewrites dynamic imports, whatever order the files come in") {
+    val pages = (1 to 9).map(i => s"page-$i.js" -> s"""import * as s from "./shared.js"; s.show($i);""")
+    val main = "main.js" -> pages.map((name, _) => s"""import("./$name").then(x => x);""").mkString("\n")
+    hashSite((pages :+ main :+ ("shared.js" -> "export const show = console.log;"))*)
+  }
+
+  test("applyContentHash hashes files which import each other together") {
+    def site(page: String) = hashSite(
+      "main.js" -> """import * as r from "./router.js";""",
+      "router.js" -> "export const go = () => import(\"./page.js\");\n//# sourceMappingURL=router.js.map",
+      "page.js" -> s"""import * as r from "./router.js"; $page""",
+      "other.js" -> "1;"
+    )
+    val before = site("1;")
+    assertEquals(site("1;"), before)
+    // The page's new name changes the router, whose new name changes main. Nothing else is renamed.
+    assertEquals((site("2;") & before).map(_.takeWhile(_ != '.')), Set("other"))
   }
 
   // --------------------------------------------------------------------------
@@ -394,7 +454,7 @@ class ContentHashScalaJSModuleSuite extends FunSuite:
       }
       .toMap
 
-    val sortedNames = C.topologicalSort(jsFileNames.toList, fileDeps)
+    val sortedNames = C.dependencyGroups(jsFileNames.toList, fileDeps).flatten
     val jsHashMapping = mutable.LinkedHashMap.empty[String, String]
 
     sortedNames.foreach {
