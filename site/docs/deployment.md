@@ -20,63 +20,34 @@ This project provides a tiny helper library and an opinionated strategy to get o
 
 I don't think it's possible run client side routing out of scala CLI, as you need to have control over the backend. However, it's easily possible to deploy a static site build with scalaJS to github pages.
 
-buildJs
 ```sh
-  mkdir -p {{outDir}}
-  scala-cli --power package . -o {{outDir}} -f --js-mode release
+scala-cli --power package . -o site -f --js-mode release
+cp -r assets/. site # index.html, styles, images
 ```
 
-
-
-
-
-Yaml
+In a GitHub workflow, that becomes
 
 ```yaml
-name: Continuous Integration
+name: Deploy
 
 on:
   push:
     branches: ['main']
 
-env:
-  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  ACTIONS_STEP_DEBUG: true
-
-concurrency:
-  group: ${{ github.workflow }} @ ${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   build:
-    name: build
-    if: github.ref == 'refs/heads/main'
-    strategy:
-      matrix:
-        os: [ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
-        with:
-          fetch-depth: 0
-      - uses: coursier/cache-action@v6.3
+      - uses: actions/checkout@v4
       - uses: VirtusLab/scala-cli-setup@main
         with:
           power: true
           jvm: temurin:21
-      - uses: taiki-e/install-action@just
-      - name: Setup Pages
-        uses: actions/configure-pages@v4
-      - run: just buildJs
-      - run: just copyAssets
-      - name: Setup Pages
-        uses: actions/configure-pages@v4
-      - uses: actions/upload-artifact@v3
+      - run: scala-cli --power package . -o site -f --js-mode release
+      - run: cp -r assets/. site
+      - uses: actions/upload-pages-artifact@v3
         with:
-          name: page
-          path: /home/runner/work/indigoLite/indigoLite/.out/
-          if-no-files-found: error
+          path: site
   deploy:
     needs: build
     permissions:
@@ -87,61 +58,68 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/download-artifact@v3
-      with:
-        name: page
-        path: .
-    - uses: actions/configure-pages@v4
-    - uses: actions/upload-pages-artifact@v2
-      with:
-        path: .
-    - name: Deploy to GitHub Pages
-      id: deployment
-      uses: actions/deploy-pages@v3
+      - id: deployment
+        uses: actions/deploy-pages@v4
 ```
-
 
 # Mill
 
-In build.sc, create new tasks for assembly, that put the JS and static assets in the resources.
+With the [Mill plugin](plugin.md), `assembleSite` makes a directory with everything the browser needs. Put it in the backend's resources, and it is packaged with the backend:
 
-```scala sc:nocompile
-object backend extends Common with ScalafmtModule with ScalafixModule {
-  def frontendResources = T{PathRef(frontend.fullLinkJS().dest.path)}
+```scala
+package build
 
-  def staticAssets = T.source{PathRef(frontend.millSourcePath / "ui")} // index.html is here
+import mill.*, scalalib.*
+import io.github.quafadas.sjsls.ScalaJsWebAppModule
 
-  def allClasspath = T{localClasspath() ++ Seq(frontendResources()) ++ Seq(staticAssets())  }
+object frontend extends ScalaJsWebAppModule:
+  def scalaVersion = "3.8.2"
+  // The page is served on every route below this one, so it loads its files from the root
+  override def clientRoutesPrefix = Some("/ui")
+end frontend
 
-  override def assembly: T[PathRef] = T{
-    Assembly.createAssembly(
-      Agg.from(allClasspath().map(_.path)),
-      manifest(),
-      prependShellScript(),
-      Some(upstreamAssembly2().pathRef.path),
-      assemblyRules
-    )
-  }
-
-  def ivyDeps = super.ivyDeps() ++ Seq(ivy"io.github.quafadas::sjsls_routes:@VERSION@")
-}
-
+object backend extends ScalaModule:
+  def scalaVersion = "3.9.0" // 3.9 or later, as sjsls_routes is compiled with it
+  def mvnDeps = Seq(
+    mvn"io.github.quafadas::sjsls_routes:@VERSION@",
+    mvn"org.http4s::http4s-ember-server:0.23.38"
+  )
+  override def resources = Task { super.resources() ++ Seq(frontend.assembleSite()) }
+end backend
 ```
 
-For the server, we then need to setup some routes, which reference this;
+Then add the frontend's routes to your own:
 
+```scala
+import cats.effect.*
+import cats.syntax.all.*
+import com.comcast.ip4s.*
+import org.http4s.HttpRoutes
+import org.http4s.dsl.io.*
+import org.http4s.ember.server.EmberServerBuilder
+import io.github.quafadas.sjsls.defaultFrontendRoutes
+
+object Main extends IOApp.Simple:
+  val api = HttpRoutes.of[IO] { case GET -> Root / "api" / "hello" => Ok("hello") }
+
+  def run = EmberServerBuilder
+    .default[IO]
+    .withHost(host"0.0.0.0")
+    .withPort(port"8080")
+    .withHttpApp((api <+> defaultFrontendRoutes("ui")).orNotFound)
+    .build
+    .useForever
+end Main
 ```
 
-```
+`mill backend.assembly` makes one jar with both, and the app is at `/ui`.
 
-This is aliased as
+If you bring your own `index.html`, write its references from the root too (`src="/main.js"`, not `src="main.js"`): on `/ui/orders/42` the browser looks for a relative one below `/ui/orders`.
 
-```scala sc:nocompile
-val allFrontendRoutes = io.github.quafadas.sjsls.defaultFrontendRoutes("ui")
-```
+Files with a content hash in their name are sent with a header which lets browsers keep them for good. Browsers check for a new version of anything else, including `index.html`, before using it again.
 
 Your backend's configuration and classes are on the same classpath, so only web files are served: scripts, styles, HTML, images, fonts and media. To serve something else too, add its extension: `defaultFrontendRoutes("ui", frontendExtensions + "json")`. To serve less, pass your own set, e.g. `Set("js", "css")`. Every file on the classpath with one of these extensions is public.
 
-For convience. It is not hard to track back through this code to see what's it's doing - it the JS from the server root, and any time it detects a request beginning with `ui`, simply returns `index.html`.
+It is not hard to track back through this code to see what it's doing - it serves the JS from the server root, and any time it detects a request beginning with `ui`, simply returns `index.html`.
 
 Remember - there is no misdirection as is common with bundlers and whatnot. Use the browser tools to help you see what's happening - it's extremely transparent.

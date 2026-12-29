@@ -210,6 +210,7 @@ class ContentHashScalaJSModuleSuite extends FunSuite:
       val written = os.list(destDir).map(_.last).toSet
       assertEquals(written.size, files.size)
       os.list(destDir)
+        .filter(_.ext == "js")
         .foreach {
           f =>
             val content = os.read(f)
@@ -244,6 +245,43 @@ class ContentHashScalaJSModuleSuite extends FunSuite:
     assertEquals(site("1;"), before)
     // The page's new name changes the router, whose new name changes main. Nothing else is renamed.
     assertEquals((site("2;") & before).map(_.takeWhile(_ != '.')), Set("other"))
+  }
+
+  test("rewriteJsReferences finds a reference straight after another string") {
+    val mapping = Map("a.js" -> "a.1.js", "b.js" -> "b.2.js")
+    assertEquals(
+      C.rewriteJsReferences("""f("x y","./a.js",'./b.js',"it's","b.js","c.js")""", mapping),
+      """f("x y","./a.1.js",'./b.2.js',"it's","b.2.js","c.js")"""
+    )
+  }
+
+  test("applyContentHash renames a file when only its source map changes") {
+    def site(mapOfPage: String) = hashSite(
+      "main.js" -> """import("./page.js");""",
+      "page.js" -> "import(\"./main.js\");\n//# sourceMappingURL=page.js.map",
+      "page.js.map" -> mapOfPage,
+      "other.js" -> "1;\n//# sourceMappingURL=other.js.map",
+      "other.js.map" -> mapOfPage,
+      "same.js" -> "1;"
+    )
+    val before = site("one")
+    assertEquals(site("one"), before)
+    assertEquals((site("two") & before).map(_.takeWhile(_ != '.')), Set("same"))
+  }
+
+  test("applyContentHash takes time in proportion to the number of modules") {
+    def millis(modules: Int): Long =
+      val body = "x();" * 1000
+      val files =
+        ("m0.js" -> body) +: (1 to modules).map(i => s"m$i.js" -> s"""import * as d from "./m${i / 2}.js";$body""")
+      val start = System.nanoTime()
+      hashSite(files*)
+      (System.nanoTime() - start) / 1000000
+    end millis
+    millis(200) // warm up
+    // This took over 20 seconds when every file was searched for the name of every other
+    val taken = millis(3000)
+    assert(taken < 10000, s"$taken ms")
   }
 
   // --------------------------------------------------------------------------

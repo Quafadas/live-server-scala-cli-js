@@ -113,6 +113,7 @@ In practice that means:
 | `openBrowser` | `true` | open a browser when the server starts |
 | `assetsDir` | `moduleDir / "assets"` | static files served beside the app; see [Your own index page](#your-own-index-page) |
 | `clientRoutesPrefix` | `None` | e.g. `Some("/app")`: the server answers every path under it with `index.html`, so deep links and reloads on client-side routes work |
+| `siteBasePath` | `"./"`, or `"/"` with a `clientRoutesPrefix` | where the site from `assembleSite` is hosted. Relative by default, so it works in any folder. For a site with client-side routes in a folder, such as a GitHub project page, set the folder: `"/my-project/"` |
 | `smallModulesFor` | `Seq()` | packages linked one module per class (`SmallModulesFor`), so an edit relinks little. Empty means `FewestModules` |
 | `fullLinkModuleSplitStyle` | `None` | split style for `fullLinkJS` only, e.g. `Some(ModuleSplitStyle.FewestModules)` to release one module while dev links stay small. `None` uses `moduleSplitStyle` |
 | `externalStylesheets`, `importMap`, `titleString`, `appRoot` | | shape the generated `index.html` |

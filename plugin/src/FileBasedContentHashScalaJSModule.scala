@@ -192,7 +192,10 @@ object FileBasedContentHashScalaJSModule:
                 end if
 
                 val optimisedBytes = os.read.bytes(tempOutPath)
-                val hash = computeContentHash(optimisedBytes)
+                val hash = ContentHasher.computeContentHash(
+                  optimisedBytes,
+                  Option.when(sourceMap && os.exists(tempOutPathMap))(os.read.bytes(tempOutPathMap))
+                )
                 val hashedName = s"${f.baseName}.$hash.wasm"
                 wasmRenames(f.last) = hashedName
                 os.write.over(destDir / hashedName, optimisedBytes)
@@ -292,9 +295,9 @@ object FileBasedContentHashScalaJSModule:
     * files are written to `destDir`.
     *
     * Files are processed dependency-first, so that when a file's imports are rewritten to use hashed names the hash of
-    * each rewritten file is computed on its final content. Files which import each other can't be ordered like that
-    * (e.g. a router which loads a page with `js.dynamicImport`, and a page which uses the router). They are hashed
-    * together: a change to one of them renames them all.
+    * each rewritten file is computed on its final content, and its source map. Files which import each other can't be
+    * ordered like that (e.g. a router which loads a page with `js.dynamicImport`, and a page which uses the router).
+    * They are hashed together: a change to one of them renames them all.
     */
   def applyContentHash(report: Report, destDir: os.Path): Report =
     val srcDir = report.dest.path
@@ -317,17 +320,26 @@ object FileBasedContentHashScalaJSModule:
 
     dependencyGroups(jsFiles.map(_.last).toList, fileDeps).foreach {
       group =>
-        // TODO: This re-wwrites across the entire file. In scalaJS, we know that these referenecs appers _only_ in the header.
         // Rewrite cross-module import references using the hashes we already know.
-        val contents = group.map(name => name -> rewriteJsReferences(os.read(srcDir / name), jsHashMapping.toMap))
+        val contents = group.map(name => name -> rewriteReferences(os.read(srcDir / name), jsHashMapping.get))
+
+        def sourceMap(name: String): Option[Array[Byte]] =
+          val map = srcDir / s"$name.map"
+          Option.when(os.isFile(map))(os.read.bytes(map))
+        end sourceMap
 
         // Hash the rewritten content (so the filename hash reflects the final content). Within a cycle the final
         // content isn't known yet, so each file's hash covers the whole cycle.
         val hashOf: Map[String, String] = contents match
           case (name, content) :: Nil if !fileDeps(name).contains(name) =>
-            Map(name -> computeContentHash(content.getBytes("UTF-8")))
+            Map(name -> ContentHasher.computeContentHash(content.getBytes("UTF-8"), sourceMap(name)))
           case cycle =>
-            val all = cycle.map((name, content) => s"$name\n$content").mkString("\n")
+            val all = cycle
+              .map(
+                (name, content) =>
+                  s"$name\n${ContentHasher.computeContentHash(content.getBytes("UTF-8"), sourceMap(name))}"
+              )
+              .mkString("\n")
             cycle.map((name, _) => name -> computeContentHash(s"$name\n$all".getBytes("UTF-8"))).toMap
 
         val hashedNames = hashOf.map {
@@ -473,14 +485,30 @@ object FileBasedContentHashScalaJSModule:
     *   - Source-map comment: `sourceMappingURL=original.js.map` → `sourceMappingURL=hashed.js.map`
     */
   def rewriteJsReferences(content: String, mapping: Map[String, String]): String =
-    mapping.foldLeft(content) {
-      case (acc, (orig, hashed)) =>
-        acc
-          .replace("\"" + orig + "\"", "\"" + hashed + "\"")
-          .replace("'" + orig + "'", "'" + hashed + "'")
-          .replace("\"./" + orig + "\"", "\"./" + hashed + "\"")
-          .replace("'./" + orig + "'", "'./" + hashed + "'")
-          .replace("sourceMappingURL=" + orig, "sourceMappingURL=" + hashed)
-    }
+    rewriteReferences(content, mapping.get)
+
+  // The closing quote is only looked at, as it can also be the opening quote of the next string: `"a b","./c.js"`
+  private val reference = """(["'])(?:\./)?([^"'\s/]++)(?=\1)|sourceMappingURL=([^"'\s/]++)""".r
+
+  /** One pass over `content`, looking up each name found. Searching it for every known name instead takes minutes with
+    * a few thousand modules.
+    */
+  private def rewriteReferences(content: String, hashedName: String => Option[String]): String =
+    val result = new java.lang.StringBuilder(content.length)
+    val matcher = reference.pattern.matcher(content)
+    var copied = 0
+    def replace(group: Int, name: String): Unit =
+      result.append(content, copied, matcher.start(group)).append(name)
+      copied = matcher.end(group)
+    end replace
+    while matcher.find() do
+      if matcher.group(2) != null then hashedName(matcher.group(2)).foreach(replace(2, _))
+      else
+        val file = matcher.group(3)
+        hashedName(file).orElse(hashedName(file.stripSuffix(".map")).map(_ + ".map")).foreach(replace(3, _))
+      end if
+    end while
+    result.append(content, copied, content.length).toString
+  end rewriteReferences
 
 end FileBasedContentHashScalaJSModule

@@ -4,6 +4,7 @@ import org.http4s.Request
 import org.http4s.Status
 import org.http4s.Uri
 import org.http4s.implicits.*
+import org.typelevel.ci.CIStringSyntax
 
 import cats.effect.IO
 
@@ -35,5 +36,18 @@ class DefaultFrontendRoutesSuite extends CatsEffectSuite:
     assertIO(status(clazz, frontendExtensions + ".class"), Status.Ok) >>
       assertIO(status(script, frontendExtensions + ".class"), Status.Ok) >>
       assertIO(status(script, Set("css")), Status.NotFound)
+  }
+
+  test("only files with a content hash in their name are cached for good") {
+    def cacheControl(path: String): IO[Option[String]] =
+      defaultFrontendRoutes("ui")
+        .orNotFound(Request[IO](uri = Uri.unsafeFromString(path)))
+        .map(r => r.headers.get(ci"Cache-Control").map(_.head.value).filter(_ => r.status.isSuccess))
+
+    val check = Some("no-cache, must-revalidate")
+    assertIO(cacheControl("/hashed.0123456789abcdef.js"), Some("public, max-age=31536000, immutable")) >>
+      assertIO(cacheControl(script), check) >>
+      assertIO(cacheControl("/index.html"), check) >>
+      assertIO(cacheControl("/ui/orders/42"), check)
   }
 end DefaultFrontendRoutesSuite

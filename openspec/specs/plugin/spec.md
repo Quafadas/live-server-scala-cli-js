@@ -121,6 +121,10 @@ When `assetsDir` contains `index.html`, it SHALL be the page served in developme
 
 `clientRoutesPrefix` SHALL set the dev server's client routing prefix.
 
+#### Scenario: Assembled site
+- **WHEN** `clientRoutesPrefix` is set and `siteBasePath` isn't overridden
+- **THEN** the page written by `assembleSite` refers to its files from the root, so it works on every route under the prefix
+
 ### Requirement: Link once per process
 
 `fastLinkJS` SHALL link in each new Mill process, even when its result is cached on disk.

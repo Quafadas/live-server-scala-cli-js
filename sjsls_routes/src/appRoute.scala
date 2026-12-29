@@ -32,7 +32,7 @@ private[sjsls] def isHashedFileName(path: String): Boolean =
   segments.slice(1, segments.length - 1).exists(isHashSegment)
 end isHashedFileName
 
-private def cacheHeaders[F[_]](key: String)(resp: Response[F]): Response[F] =
+private[sjsls] def cacheHeaders[F[_]](key: String)(resp: Response[F]): Response[F] =
   if isHashedFileName(key) then resp.putHeaders(Header.Raw(ci"Cache-Control", "public, max-age=31536000, immutable"))
   else resp.putHeaders(Header.Raw(ci"Cache-Control", "no-cache, must-revalidate"))
 

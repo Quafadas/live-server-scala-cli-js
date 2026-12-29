@@ -71,6 +71,14 @@ class ContentHasherSuite extends CatsEffectSuite:
     assertEquals(after.importMap("main.js"), before.importMap("main.js"))
   }
 
+  test("hashWithImportMap gives a module a new name when only its source map changes") {
+    def names(map: String) = C
+      .hashWithImportMap(Map("lib.js" -> utf8("1;"), "lib.js.map" -> utf8(map), "main.js" -> utf8(main)))
+      .importMap
+    assertNotEquals(names("two")("lib.js"), names("one")("lib.js"))
+    assertEquals(names("two")("main.js"), names("one")("main.js"))
+  }
+
   test("hashWithImportMap renames source maps and the sourceMappingURL that points at them") {
     val hashed = C.hashWithImportMap(
       Map("lib.js" -> utf8("export const y = 2;\n//# sourceMappingURL=lib.js.map"), "lib.js.map" -> utf8("{}"))
