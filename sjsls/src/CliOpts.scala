@@ -5,6 +5,7 @@ import com.comcast.ip4s.Port
 import com.monovore.decline.Opts
 
 import cats.syntax.option.*
+import cats.syntax.validated.*
 
 private[sjsls] object CliOps:
   val defaultWorkspaceRoot: String = sys.props.getOrElse("user.dir", ".")
@@ -72,20 +73,21 @@ private[sjsls] object CliOps:
     )
     .orNone
 
-  val buildToolOpt = Opts
-    .option[String]("build-tool", "scala-cli or mill")
-    .validate("Invalid build tool") {
-      case "scala-cli" => true
-      case "mill"      => true
-      case "none"      => true
-      case _           => false
-    }
+  /** The CLI used to run Mill itself. The Mill plugin replaces that: it knows when a link has finished, rather than
+    * having to recognise it in Mill's output.
+    */
+  val useMillPlugin: String =
+    "sjsls no longer runs Mill for you. Use the sjsls Mill plugin instead, which serves and live reloads your app with " +
+      "`mill -w yourModule.serve`: https://quafadas.github.io/live-server-scala-cli-js/plugin.html"
+
+  val buildToolOpt: Opts[BuildTool] = Opts
+    .option[String]("build-tool", "scala-cli, or none if something else builds your app. For Mill, use the Mill plugin")
     .withDefault("scala-cli")
-    .map {
-      _ match
-        case "scala-cli" => ScalaCli()
-        case "mill"      => Mill()
-        case "none"      => NoBuildTool()
+    .mapValidated {
+      case "scala-cli" => ScalaCli().validNel
+      case "none"      => NoBuildTool().validNel
+      case "mill"      => useMillPlugin.invalidNel
+      case other       => s"Invalid build tool: $other. Use scala-cli or none".invalidNel
     }
 
   val injectPreloadsOpt = Opts
@@ -123,22 +125,17 @@ private[sjsls] object CliOps:
     )
     .orFalse
 
-  val millModuleNameOpt: Opts[Option[String]] = Opts
-    .option[String](
-      "mill-module-name",
-      "The mill module to link, e.g. `frontend`. Required when --build-tool is mill"
-    )
-    .validate("mill module name cannot be blank") {
-      case "" => false
-      case _  => true
-    }
-    .orNone
+  /** Gone, along with `--build-tool mill`. Still recognised, so that an old command says what to do instead. */
+  val millModuleNameOpt: Opts[Unit] = Opts
+    .option[String]("mill-module-name", "No longer supported. Use the Mill plugin")
+    .mapValidated(_ => useMillPlugin.invalidNel[Unit])
+    .withDefault(())
 
   val buildToolInvocation: Opts[Option[String]] = Opts
     .option[String](
       "build-tool-invocation",
-      "This string will be passed to an fs2 process which invokes the build tool. By default it's 'scala-cli', or `mill`, " +
-        "and is assumed is on the path"
+      "This string will be passed to an fs2 process which invokes the build tool. By default it's 'scala-cli', " +
+        "which is assumed to be on the path"
     )
     .orNone
 

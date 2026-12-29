@@ -59,8 +59,7 @@ object LiveServer extends IOApp:
     buildToolOpt,
     openBrowserAtOpt,
     preventBrowserOpenOpt,
-    extraBuildArgsOpt,
-    millModuleNameOpt,
+    extraBuildArgsOpt <* millModuleNameOpt,
     stylesDirOpt,
     indexHtmlTemplateOpt,
     buildToolInvocation,
@@ -84,7 +83,6 @@ object LiveServer extends IOApp:
         openBrowserAt,
         preventBrowserOpen,
         extraBuildArgs,
-        millModuleName,
         stylesDir,
         indexHtmlTemplate,
         buildToolInvocation,
@@ -108,7 +106,6 @@ object LiveServer extends IOApp:
         openBrowserAt,
         preventBrowserOpen,
         extraBuildArgs,
-        millModuleName,
         stylesDir,
         indexHtmlTemplate,
         buildToolInvocation,
@@ -228,7 +225,6 @@ object LiveServer extends IOApp:
         baseDirPath,
         outDirPath,
         lsc.extraBuildArgs,
-        lsc.millModuleName,
         lsc.buildToolInvocation
       )(logger)
 

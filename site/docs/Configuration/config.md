@@ -11,7 +11,7 @@ cs launch io.github.quafadas::sjsls:latest.version -- --help
 ```
 Usage:
     LiveServer --init <string>
-    LiveServer [--project-dir <string>] [--out-dir <string>] [--port <integer>] [--proxy-target-port <integer>] [--proxy-prefix-path <string>] [--client-routes-prefix <string>] [--log-level <string>] [--build-tool <string>] [--browse-on-open-at <string>] [--prevent-browser-open] [--extra-build-args <string>]... [--mill-module-name <string>] [--styles-dir <string>] [--path-to-index-html <string>] [--build-tool-invocation <string>] [--inject-preloads] [--no-dezombify] [--log-file <string>] [--workspace-root <string>] [--workspace-uuid <string>] [--host <string>]
+    LiveServer [--project-dir <string>] [--out-dir <string>] [--port <integer>] [--proxy-target-port <integer>] [--proxy-prefix-path <string>] [--client-routes-prefix <string>] [--log-level <string>] [--build-tool <string>] [--browse-on-open-at <string>] [--prevent-browser-open] [--extra-build-args <string>]... [--styles-dir <string>] [--path-to-index-html <string>] [--build-tool-invocation <string>] [--inject-preloads] [--no-dezombify] [--log-file <string>] [--workspace-root <string>] [--workspace-uuid <string>] [--host <string>]
 
 Scala JS live server
 
@@ -37,21 +37,19 @@ Options and flags:
     --log-level <string>
         The log level. info, debug, error, trace)
     --build-tool <string>
-        scala-cli or mill
+        scala-cli, or none if something else builds your app. For Mill, use the Mill plugin
     --browse-on-open-at <string>
         A suffix to localhost where we'll open a browser window on server start - e.g. /ui/greatPage OR just `/` for root
     --prevent-browser-open
         prevent the browser from opening on server start
     --extra-build-args <string>
         Extra arguments to pass to the build tool
-    --mill-module-name <string>
-        The mill module to link, e.g. `frontend`. Required when --build-tool is mill
     --styles-dir <string>
         A fully qualified path to your styles directory with LESS files in - e.g. c:/temp/helloScalaJS/styles
     --path-to-index-html <string>
         a path to a directory which contains index.html. The entire directory will be served as static assets
     --build-tool-invocation <string>
-        This string will be passed to an fs2 process which invokes the build tool. By default it's 'scala-cli', or `mill`, and is assumed is on the path
+        This string will be passed to an fs2 process which invokes the build tool. By default it's 'scala-cli', which is assumed to be on the path
     --inject-preloads
         Whether or not to attempt injecting module preloads into the index.html, potentially speeds up page load, but may not work with all servers and or cause instability in the refresh process.
     --no-dezombify
@@ -153,19 +151,17 @@ You need to include this javascript script tag in the body html - otherwise no p
 
 With a backend running on `8080` and a frontend on `3000`, it is configured that requests beginning with `api` are proxied to localhost:8080.
 
-Also, we're now using mill. We need to tell the cli the frontend module name and the directory the compiles JS ends up in.
-
 ```sh
 cs launch io.github.quafadas::sjsls:@VERSION@ -- \
-    --path-to-index-html /Users/simon/Code/mill-full-stack/frontend/ui \
-    --build-tool mill \
-    --mill-module-name frontend \
+    --project-dir /Users/simon/Code/full-stack/frontend \
     --port 3000 \
-    --out-dir /Users/simon/Code/mill-full-stack/out/frontend/fastLinkJS.dest \
     --proxy-prefix-path /api \
-    --proxy-target-port 8080 \
-
+    --proxy-target-port 8080
 ```
+
+## Mill
+
+The command line doesn't run Mill. Use the [Mill plugin](../plugin.md), which serves your app and reloads the browser with `mill -w yourModule.serve`.
 
 ## Reach the dev server from another device
 

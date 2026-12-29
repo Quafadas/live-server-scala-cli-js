@@ -20,7 +20,6 @@ case class LiveServerConfig(
     openBrowserAt: String,
     preventBrowserOpen: Boolean = false,
     extraBuildArgs: List[String] = List.empty,
-    millModuleName: Option[String] = None,
     stylesDir: Option[String] = None,
     indexHtmlTemplate: Option[String] = None,
     buildToolInvocation: Option[String] = None,
