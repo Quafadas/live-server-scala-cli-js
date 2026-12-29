@@ -295,7 +295,6 @@ object LiveServer extends IOApp:
         case (None, None) =>
           logger.debug(s"[liveServer] Seeding hash ref from DISK. outDirPath=$outDirPath").toResource >>
             updateMapRef(outDirPath, fileToHashRef)(logger).toResource
-      // _ <- stylesDir.fold(Resource.unit)(sd => seedMapOnStart(sd, mr))
       _ <- fileWatcher(outDirPath, fileToHashRef, linkingTopic, refreshTopic, cliInMemoryFiles)(logger)
       // Only watch the indexHtmlTemplate dir for changes when the caller has NOT supplied a
       // customRefresh topic.  When customRefresh is present (e.g. the Mill plugin) the caller
@@ -306,7 +305,6 @@ object LiveServer extends IOApp:
           staticWatcher(refreshTopic, assetRefreshTopic, fs2.io.file.Path(indexHtmlatPath.toString))(logger)
         case _ => Resource.unit[IO]
 
-      // _ <- stylesDir.fold(Resource.unit[IO])(sd => fileWatcher(fs2.io.file.Path(sd), mr))
       _ <- logger.info(s"[liveServer] Start dev server on http://${lsc.host}:${lsc.port}").toResource
       _ <- IO
         .whenA(!isLoopback(lsc.host))(
@@ -319,14 +317,6 @@ object LiveServer extends IOApp:
     yield server
 
     server
-    // .useForever
-    // .as(ExitCode.Success)
-    // .handleErrorWith {
-    //   case CliValidationError(message) =>
-    //     IO.println(s"$message\n${command.showHelp}").as(ExitCode.Error)
-    //   case error => IO.raiseError(error)
-    // }
-
   end main
 
   def runServerHandleErrors(lsc: LiveServerConfig): IO[ExitCode] =

@@ -24,7 +24,6 @@ object `package` extends Module:
     object test extends Testy with ScalaTests:
     end test
   end jvm
-  // def mvnDeps = super.mvnDeps() ++ build.sjsls.mvnDeps()
 
   object native extends SharedRoutesModule with ScalaNativeModule:
     def scalaNativeVersion = build.V.scalaNativeVersion

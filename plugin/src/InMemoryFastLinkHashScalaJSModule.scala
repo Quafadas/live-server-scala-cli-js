@@ -73,14 +73,13 @@ trait InMemoryFastLinkHashScalaJSModule
 
     val allFiles = inMemoryOutputDirectory.fileNames()
     val wasmFiles = allFiles.filter(_.endsWith(".wasm"))
-    val digest = MessageDigest.getInstance("SHA-256")
 
     val jsRenames = wasmFiles.map {
       name =>
         val buf = inMemoryOutputDirectory.content(name).get
         val bytes = new Array[Byte](buf.remaining())
         buf.get(bytes)
-        val hash = digest.digest(bytes).take(8).map("%02x".format(_)).mkString
+        val hash = ContentHasher.computeContentHash(bytes)
         val baseName = name.stripSuffix(".wasm")
         val hashedName = s"$baseName.$hash.wasm"
         (name, hashedName, bytes)

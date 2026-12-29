@@ -1,7 +1,5 @@
 package io.github.quafadas.sjsls
 
-import java.security.MessageDigest
-
 import scala.collection.mutable
 import scala.concurrent.Await
 import scala.concurrent.ExecutionContext
@@ -166,7 +164,6 @@ object FileBasedContentHashScalaJSModule:
   ): Report =
     val srcDir = report.dest.path
     os.makeDir.all(destDir)
-    val digest = MessageDigest.getInstance("SHA-256")
     // Use a system temp dir (guaranteed no spaces in path) so wasm-opt is happy.
     val tempDir = os.temp.dir()
     try
@@ -195,7 +192,7 @@ object FileBasedContentHashScalaJSModule:
                 end if
 
                 val optimisedBytes = os.read.bytes(tempOutPath)
-                val hash = digest.digest(optimisedBytes).take(8).map("%02x".format(_)).mkString
+                val hash = computeContentHash(optimisedBytes)
                 val hashedName = s"${f.baseName}.$hash.wasm"
                 wasmRenames(f.last) = hashedName
                 os.write.over(destDir / hashedName, optimisedBytes)
@@ -428,10 +425,7 @@ object FileBasedContentHashScalaJSModule:
   end topologicalSort
 
   /** Compute a short (16 hex character) SHA-256 prefix of the given bytes. */
-  def computeContentHash(bytes: Array[Byte]): String =
-    val digest = MessageDigest.getInstance("SHA-256")
-    digest.digest(bytes).take(8).map("%02x".format(_)).mkString
-  end computeContentHash
+  def computeContentHash(bytes: Array[Byte]): String = ContentHasher.computeContentHash(bytes)
 
   /** Remove the content hash segment from a hashed filename.
     *

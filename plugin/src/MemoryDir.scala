@@ -20,9 +20,6 @@ end MemOutputDirectory
 
 object MemOutputDirectory:
 
-  // private val factory = XXHashFactory.fastestInstance()
-  // private val hashSeed = 0L
-
   def apply(): MemOutputDirectory =
     new Impl()
 
@@ -30,21 +27,6 @@ object MemOutputDirectory:
 
     private val files: ConcurrentHashMap[String, ByteBuffer] =
       new ConcurrentHashMap[String, ByteBuffer]()
-
-    // private def hashBuffer(buf: ByteBuffer): Long = {
-    //   val view = buf.asReadOnlyBuffer()
-    //   val hasher = factory.hash64()
-    //   hasher.hash(view, view.position(), view.remaining(), hashSeed)
-    // }
-
-    // def hashFiles(
-    //     files: Map[String, ByteBuffer]
-    // )(implicit ec: ExecutionContext): Future[Map[String, Long]] =
-    //   Future
-    //     .traverse(files.iterator.toList) { case (name, buf) =>
-    //       Future(name -> hashBuffer(buf))
-    //     }
-    //     .map(_.toMap)
 
     override def content(name: String): Option[ByteBuffer] =
       Option(files.get(name)).map(_.asReadOnlyBuffer())

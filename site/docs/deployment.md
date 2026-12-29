@@ -123,7 +123,7 @@ object backend extends Common with ScalafmtModule with ScalafixModule {
     )
   }
 
-  def ivyDeps = super.ivyDeps() ++ Seq(ivy"io.github.quafadas::frontend-routes:{{projectVersion}}")
+  def ivyDeps = super.ivyDeps() ++ Seq(ivy"io.github.quafadas::sjsls_routes:@VERSION@")
 }
 
 ```

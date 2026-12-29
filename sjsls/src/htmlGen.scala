@@ -68,6 +68,11 @@ private def generatedIndexHtml(
     )(logger)
   )
 
+/** Compiles the page's LESS in the browser. The browser tests serve the same version from a WebJar: see
+  * `sjsls/package.mill`.
+  */
+val lessScriptUrl = "https://cdn.jsdelivr.net/npm/less@4.6.3/dist/less.min.js"
+
 private def lessStyle(withStyles: Boolean, stylesRefresh: Boolean): Seq[Modifier] =
   if withStyles then
     Seq(
@@ -81,7 +86,7 @@ private def lessStyle(withStyles: Boolean, stylesRefresh: Boolean): Seq[Modifier
           """less = {env: "development",async: true,fileAsync: true,dumpLineNumbers: "comments",relativeUrls: false};"""
         )
       ),
-      script(src := "https://cdn.jsdelivr.net/npm/less@4.6.3/dist/less.min.js"),
+      script(src := lessScriptUrl),
       if stylesRefresh then script("less.watch();") else frag()
     )
   else Seq.empty

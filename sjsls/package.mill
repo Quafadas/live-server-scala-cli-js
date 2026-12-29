@@ -51,7 +51,6 @@ object `package` extends Module:
         mvn"com.microsoft.playwright:playwright:${V.pwV}",
         // Must be the version in htmlGen.scala; the browser tests serve it in place of the CDN
         mvn"org.webjars.npm:less:4.6.3".exclude("*" -> "*"),
-        // mvn"com.microsoft.playwright:driver-bundle:${V.pwV}"
       )
       override def resources = super.resources()
 
@@ -164,5 +163,4 @@ object `package` extends Module:
 
   end cacheJsLibs
 
-  // def scalaNativeVersion = "0.4.17" // aspirational :-)
 end `package`

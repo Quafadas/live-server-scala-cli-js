@@ -27,34 +27,6 @@ cs launch com.microsoft.playwright:playwright:1.65.0 -M "com.microsoft.playwrigh
 before this test, to make sure that the driver bundles are downloaded. This is done automatically in CI
  */
 
-/** Note: these browsers are _assumed_ to work until I'm told otherwise. Dsiabled due to long CI times.
-  */
-// class FirefoxSuite extends PlaywrightTest:
-
-//   override def beforeAll(): Unit =
-//     basePort = 5000
-//     backendPort = 8999
-//     pw = Playwright.create()
-//     browser = pw.firefox().launch(options);
-//     page = browser.newPage();
-//     page.setDefaultTimeout(30000)
-//   end beforeAll
-
-// end FirefoxSuite
-
-// class SafariSuite extends PlaywrightTest:
-
-//   override def beforeAll(): Unit =
-//     basePort = 4000
-//     backendPort = 8998
-//     pw = Playwright.create()
-//     browser = pw.webkit().launch(options);
-//     page = browser.newPage();
-//     page.setDefaultTimeout(30000)
-//   end beforeAll
-
-// end SafariSuite
-
 class ChromeSuite extends PlaywrightTest:
 
   override def beforeAll(): Unit =
@@ -80,9 +52,7 @@ trait PlaywrightTest extends CatsEffectSuite:
   var page: Page = uninitialized
 
   val options = new BrowserType.LaunchOptions()
-  // options.setHeadless(false);
 
-  // def testDir(base: os.Path) = os.pwd / "testDir"
   def outDir(base: os.Path) = base / ".out"
   def styleDir(base: os.Path) = base / "styles"
 
