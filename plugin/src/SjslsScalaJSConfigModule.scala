@@ -1,9 +1,10 @@
 package mill.scalajslib.config
 
+import org.scalajs.linker.interface as sjs
+
 import mill.*
 import mill.api.Task.Simple
 import mill.scalajslib.api
-import org.scalajs.linker.interface as sjs
 
 /** The parts of the plugin that need Mill's `private[scalajslib]` linker API, which is why this lives in Mill's
   * package.

@@ -1,9 +1,8 @@
 package io.github.quafadas.sjsls
 
-import cats.effect.IO
-
 import fs2.io.file.Files
-import fs2.io.file.Path
+
+import cats.effect.IO
 
 import munit.CatsEffectSuite
 

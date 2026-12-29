@@ -9,7 +9,6 @@ import org.http4s.HttpRoutes
 import org.http4s.Request
 import org.http4s.Response
 import org.http4s.Status
-import org.http4s.dsl.io.*
 import org.typelevel.ci.CIStringSyntax
 
 import fs2.*

@@ -18,40 +18,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: Build and Test
-    strategy:
-      matrix:
-        os: [ubuntu-latest]
-        scala: [3]
-        java: [temurin@21]
-        project: [jvm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+  checks:
+    name: Format and Scalafix
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: taiki-e/install-action@just
-      - uses: coursier/cache-action@v8
-      - uses: coursier/setup-action@v1
-        with:
-          jvm: temurin@21
-          apps: scala-cli
-      - name: Checkout current branch (full)
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - name: Check formatting
+        run: ./mill mill.scalalib.scalafmt.ScalafmtModule/checkFormatAll __.sources
+      # If this fails, run `./mill __.fix` and then the formatter
+      - name: Check Scalafix rules
+        run: ./mill __.fix --check
+
+  test:
+    name: Test CLI
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
 
       - name: Install required libraries
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libgraphene-1.0-dev libavif-dev libnss3 libnspr4  libatk1.0-0  libatk-bridge2.0-0  libcups2  libdrm2  libxkbcommon0  libxcomposite1  libxdamage1  libxfixes3  libxrandr2  libgbm1 libasound2t64 libpango-1.0-0 libcairo2
-
-      - name: Install binaryen (wasm-opt)
-        run: |
-          BINARYEN_VERSION=$(curl -s https://api.github.com/repos/WebAssembly/binaryen/releases/latest | jq -r .tag_name)
-          curl -L "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz" | tar xz
-          sudo cp binaryen-${BINARYEN_VERSION}/bin/wasm-opt /usr/local/bin/
-          wasm-opt --version
-
-      - name: Install terser
-        run: npm install -g terser
 
       - name: Download deps
         run: ./mill --no-server __.prepareOffline
@@ -68,12 +61,10 @@ jobs:
       - name: Install Playwright (browsers + system deps)
         run: ./mill PlaywrightSetup install chromium-headless-shell
 
-      - name: formatCheck
-        run: ./mill mill.scalalib.scalafmt.ScalafmtModule/checkFormatAll __.sources
-      - name: Pre-fetch ScalaJS linker deps and integration test deps
+      - name: Pre-fetch ScalaJS linker deps
         run: |
           ./mill sjsls.cacheJsLibs.fastLinkJS
-          cs fetch org.scala-js:scalajs-dom_sjs1_3:2.8.1 io.github.quafadas:vecxt_sjs1_3:0.0.38
+          cs fetch org.scala-js:scalajs-dom_sjs1_3:2.8.1
 
       - name: scala-cli version
         run: scala-cli compile -e "()" --platform js && scala-cli run -e "()"
@@ -87,8 +78,65 @@ jobs:
       - name: Test CLI
         run: ./mill --no-server __.test
 
+      - name: Publish Test Report
+        uses: mikepenz/action-junit-report@v5
+        if: always()
+        with:
+          fail_on_failure: false
+          include_passed: false
+          detailed_summary: true
+          annotate_only: true
+          require_tests: false
+          report_paths: 'out/**/test-report.xml'
+
+  # The slowest tests, split into parts which take about as long as each other
+  test-plugin:
+    name: Test Plugin (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: real builds
+            select: -E 'MillPluginTests|UserPageTests'
+          - part: sites
+            select: -E 'WebAppModuleTests|SiteWasmTests|SiteJsTests'
+          # Everything not in a part above, so that new suites always run
+          - part: others
+            select: -vE 'MillPluginTests|UserPageTests|WebAppModuleTests|SiteWasmTests|SiteJsTests'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BINARYEN_VERSION: version_134.a
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+
+      - name: Cache binaryen
+        id: binaryen
+        uses: actions/cache@v4
+        with:
+          path: ~/binaryen
+          key: binaryen-${{ runner.os }}-${{ env.BINARYEN_VERSION }}
+
+      - name: Download binaryen (wasm-opt)
+        if: steps.binaryen.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/binaryen
+          curl -fL "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz" | tar xz -C ~/binaryen --strip-components=1
+
+      - name: Install wasm-opt and terser
+        run: |
+          echo "$HOME/binaryen/bin" >> "$GITHUB_PATH"
+          "$HOME/binaryen/bin/wasm-opt" --version
+          npm install -g terser
+
       - name: Test Plugin
-        run: ./mill plugin.integration.testForked
+        run: |
+          suites=$(./mill show plugin.integration.discoveredTestClasses | jq -r '.[]' | grep ${{ matrix.select }})
+          echo "$suites"
+          ./mill plugin.integration.testOnly $suites
 
       - name: Publish Test Report
         uses: mikepenz/action-junit-report@v5
@@ -101,6 +149,16 @@ jobs:
           require_tests: false
           report_paths: 'out/**/test-report.xml'
 
+  # One result for everything above: publishing, deploying and branch protection can depend on it
+  build:
+    name: Build and Test
+    if: always()
+    needs: [checks, test, test-plugin]
+    runs-on: ubuntu-latest
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1
+
   publish:
     if: github.repository == 'Quafadas/live-server-scala-cli-js' && contains(github.ref, 'refs/tags/')
     needs: build
@@ -111,11 +169,7 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      - uses: coursier/cache-action@v8
-      - uses: coursier/setup-action@v1
-        with:
-          jvm: temurin@21
-          apps: scala-cli
+      - uses: ./.github/actions/setup
 
       - name: Import GPG key
         uses: crazy-max/ghaction-import-gpg@v6
@@ -142,18 +196,13 @@ jobs:
 
   site:
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
-    needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: coursier/cache-action@v8
-      - uses: coursier/setup-action@v1
-        with:
-          jvm: temurin@21
-          apps: scala-cli
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           fetch-tags: true
+      - uses: ./.github/actions/setup
       - run: ./mill site.siteGen
       - name: Setup Pages
         uses: actions/configure-pages@v5
@@ -165,7 +214,7 @@ jobs:
 
   deploy:
     if: github.ref == 'refs/heads/main'
-    needs: site
+    needs: [build, site]
     permissions:
       pages: write
       id-token: write

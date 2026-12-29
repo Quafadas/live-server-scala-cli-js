@@ -1,0 +1,14 @@
+name: Set up the build
+description: Restores the dependency caches and installs Java and scala-cli. Run it after the checkout.
+runs:
+  using: composite
+  steps:
+    # Its cache key is a hash of files in the checkout, and doesn't include Mill 1 build files unless told to
+    - uses: coursier/cache-action@v8
+      with:
+        extraFiles: '["build.mill", "playwrightVersion.mill", "*/package.mill"]'
+        extraMillFiles: '["build.mill"]'
+    - uses: coursier/setup-action@v1
+      with:
+        jvm: temurin@21
+        apps: scala-cli
