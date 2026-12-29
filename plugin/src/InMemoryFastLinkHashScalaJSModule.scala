@@ -36,8 +36,8 @@ import mill.scalajslib.config.SjslsScalaJSConfigModule
   * }
   *   }}}
   *
-  * Running `mill app.fastLinkJS` (or `fullLinkJS`) will produce hashed files in the task output directory, e.g.
-  * `out/app/fastLinkJS.dest/main.a1b2c3d4.js`.
+  * `fastLinkJS` keeps its hashed files in [[hashedOutputFiles]], for the dev server. `fullLinkJS` writes them to its
+  * output directory, e.g. `out/app/fullLinkJS.dest/main.a1b2c3d4.js`.
   */
 trait InMemoryFastLinkHashScalaJSModule
     extends FileBasedContentHashScalaJSModule
@@ -51,7 +51,7 @@ trait InMemoryFastLinkHashScalaJSModule
   end customLinkerOutputDir
 
   /** The linker output lives in memory, where Mill can't see it. Without this digest the link task's result never
-    * changes, so Mill would skip `fastLinkJS`, `fullLinkJS` and everything after them on every build but the first.
+    * changes, so Mill would skip `fastLinkJS` and everything after it on every build but the first.
     */
   override protected def linkerOutputDigest: Option[String] =
     val digest = MessageDigest.getInstance("SHA-256")
@@ -126,39 +126,6 @@ trait InMemoryFastLinkHashScalaJSModule
       .debug(s"Renamed WASM files: ${jsRenames.map { case (orig, hashed, _) => s"$orig -> $hashed" }.mkString(", ")}")
     api.Report(updatedModules, report.dest)
   end processWasm
-
-  override def fullLinkJS: Simple[Report] = Task {
-    val report = super[SjslsScalaJSConfigModule].fullLinkJS()
-    val tmpDir = os.temp.dir(deleteOnExit = false)
-    try
-      Task.log.debug(s"Full link JS: dumping in-memory files to $tmpDir")
-      for f <- inMemoryOutputDirectory.fileNames() do os.write.over(tmpDir / f, inMemoryOutputDirectory.content(f).get)
-      end for
-
-      val syntheticReport = Report(report.publicModules, PathRef(tmpDir))
-      val minify = scalaJSMinify()
-      val sourceMap = scalaJSSourceMap()
-
-      if scalaJSExperimentalUseWebAssembly() then
-        FileBasedContentHashScalaJSModule.processWasmFullLink(
-          syntheticReport,
-          Task.dest,
-          wasmOptFlags(),
-          minify,
-          sourceMap
-        )
-      else if minify then
-        FileBasedContentHashScalaJSModule.processTerserFullLink(
-          syntheticReport,
-          Task.dest,
-          terserConfig().path,
-          sourceMap
-        )
-      else FileBasedContentHashScalaJSModule.applyContentHash(syntheticReport, Task.dest)
-      end if
-    finally os.remove.all(tmpDir)
-    end try
-  }
 
   /** Avoids disk IO by keeping everything in memory.
     */
