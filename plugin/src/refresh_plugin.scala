@@ -2,12 +2,12 @@ package io.github.quafadas.sjsls
 
 import scalatags.Text.all.*
 
+import com.comcast.ip4s.Host
+
 import fs2.concurrent.Topic
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
-
-import com.comcast.ip4s.Host
 
 import io.github.quafadas.sjsls.LiveServerConfig
 import mill.PathRef

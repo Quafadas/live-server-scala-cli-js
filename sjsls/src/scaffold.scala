@@ -1,11 +1,11 @@
 package io.github.quafadas.sjsls
 
-import cats.effect.IO
-import cats.effect.ExitCode
-
 import fs2.io.file.Files
-import fs2.io.file.Path
 import fs2.io.file.Flags
+import fs2.io.file.Path
+
+import cats.effect.ExitCode
+import cats.effect.IO
 
 private[sjsls] val importMapJson: String =
   """|{

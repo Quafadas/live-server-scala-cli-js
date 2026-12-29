@@ -11,11 +11,12 @@ import org.http4s.dsl.io.*
 
 import fs2.concurrent.Topic
 
+import scribe.Scribe
+
 import cats.effect.IO
+import cats.effect.kernel.Ref
 
 import _root_.io.circe.syntax.EncoderOps
-import cats.effect.kernel.Ref
-import scribe.Scribe
 
 def refreshRoutes(
     refreshTopic: Topic[IO, Unit],

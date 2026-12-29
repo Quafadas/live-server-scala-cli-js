@@ -1,6 +1,4 @@
 package io.github.quafadas.sjsls
-
-import java.awt.Desktop
 import java.net.URI
 
 import com.comcast.ip4s.Port

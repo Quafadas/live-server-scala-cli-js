@@ -110,8 +110,10 @@ Tests that start a real server use `IOSuite` from munit-cats-effect and allocate
 
 The CI pipeline (`.github/workflows/ci.yml`) runs on PRs and pushes to main:
 
-1. **Format check**: `./mill mill.scalalib.scalafmt.ScalafmtModule/checkFormatAll __.sources`
-2. **Compile**: `./mill __.compile`
-3. **Test**: `./mill __.test`
+1. **Format and Scalafix**: `./mill mill.scalalib.scalafmt.ScalafmtModule/checkFormatAll __.sources` and `./mill __.fix --check`
+2. **Test CLI**: `./mill __.test`
+3. **Test Plugin**: the `plugin.integration` suites, split over several jobs
+
+These run in parallel. To fix the first, run `./mill __.fix` and then the formatter.
 
 Publishing to Maven Central is triggered automatically when a `v*` tag is pushed. The Copilot agent setup workflow (`.github/workflows/copilot-setup-steps.yml`) pre-compiles semantic DB files for IDE support.

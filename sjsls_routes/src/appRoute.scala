@@ -38,21 +38,21 @@ private def cacheHeaders[F[_]](key: String)(resp: Response[F]): Response[F] =
 
 def appRoute[F[_]: Files](stringPath: String)(using f: Async[F]): HttpRoutes[F] = HttpRoutes.of[F] {
 
-  case req @ GET -> Root / fName ~ "js" =>
+  case req @ GET -> Root / _ ~ "js" =>
     val key = req.uri.path.renderString
     StaticFile
       .fromPath(fs2.io.file.Path(stringPath) / key, Some(req))
       .map(cacheHeaders(key))
       .getOrElseF(f.pure(Response[F](Status.NotFound)))
 
-  case req @ GET -> Root / fName ~ "wasm" =>
+  case req @ GET -> Root / _ ~ "wasm" =>
     val key = req.uri.path.renderString
     StaticFile
       .fromPath(fs2.io.file.Path(stringPath) / key, Some(req))
       .map(cacheHeaders(key))
       .getOrElseF(f.pure(Response[F](Status.NotFound)))
 
-  case req @ GET -> Root / fName ~ "map" =>
+  case req @ GET -> Root / _ ~ "map" =>
     val key = req.uri.path.renderString
     StaticFile
       .fromPath(fs2.io.file.Path(stringPath) / key, Some(req))
@@ -84,9 +84,9 @@ def appRouteInMemory[F[_]](lookup: String => Option[Array[Byte]])(using
   end serve
 
   HttpRoutes.of[F] {
-    case req @ GET -> Root / fName ~ "js"   => serve(req, "js")
-    case req @ GET -> Root / fName ~ "wasm" => serve(req, "wasm")
-    case req @ GET -> Root / fName ~ "map"  => serve(req, "map")
+    case req @ GET -> Root / _ ~ "js"   => serve(req, "js")
+    case req @ GET -> Root / _ ~ "wasm" => serve(req, "wasm")
+    case req @ GET -> Root / _ ~ "map"  => serve(req, "map")
   }
 end appRouteInMemory
 

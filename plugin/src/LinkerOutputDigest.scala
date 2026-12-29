@@ -1,11 +1,12 @@
 package mill.scalajslib.config
 
+import org.scalajs.linker.interface as sjs
+
 import mill.api.PathRef
 import mill.api.TaskCtx
 import mill.api.daemon.Result
 import mill.scalajslib.api
 import mill.scalajslib.config.worker.ScalaJSConfigWorker
-import org.scalajs.linker.interface as sjs
 
 /** Makes a link task's result reflect linker output that isn't written to `Task.dest`.
   *

@@ -39,7 +39,7 @@ class RoutesSuite extends CatsEffectSuite:
   given filesInstance: Files[IO] = Files.forAsync[IO]
 
   val files = FunFixture[os.Path](
-    setup = test =>
+    setup = _ =>
       // create a temp folder
       val tempDir = os.temp.dir()
       // create a file in the folder
@@ -56,7 +56,7 @@ class RoutesSuite extends CatsEffectSuite:
   )
 
   val hashedFiles = FunFixture[os.Path](
-    setup = test =>
+    setup = _ =>
       // create a temp folder
       val tempDir = os.temp.dir()
       // create a file in the folder
@@ -70,7 +70,7 @@ class RoutesSuite extends CatsEffectSuite:
   )
 
   val externalIndexHtml = FunFixture[os.Path](
-    setup = test =>
+    setup = _ =>
       // create a temp folder
       val tempDir = os.temp.dir()
       // create a file in the folder
@@ -99,7 +99,7 @@ class RoutesSuite extends CatsEffectSuite:
     }
 
   val externalSyles = FunFixture[os.Path](
-    setup = test =>
+    setup = _ =>
       val tempDir = os.temp.dir()
       os.write(tempDir / "index.less", "h1 {color: red;}")
       tempDir
@@ -110,7 +110,7 @@ class RoutesSuite extends CatsEffectSuite:
   )
 
   val externalCssStyles = FunFixture[os.Path](
-    setup = test =>
+    setup = _ =>
       val tempDir = os.temp.dir()
       os.write(tempDir / "index.css", simpleCss)
       tempDir

@@ -3,7 +3,6 @@ package io.github.quafadas.sjsls
 import com.comcast.ip4s.*
 
 import cats.data.NonEmptyList
-import cats.syntax.all.*
 
 object ProxyConfig:
   case class Equilibrium(

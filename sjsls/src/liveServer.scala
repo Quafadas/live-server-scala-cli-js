@@ -1,6 +1,7 @@
 package io.github.quafadas.sjsls
 
 import scala.concurrent.duration.*
+import scala.jdk.CollectionConverters.*
 
 import org.http4s.*
 import org.http4s.ember.client.EmberClientBuilder
@@ -18,8 +19,6 @@ import fs2.concurrent.Topic
 import fs2.io.file.*
 
 import scribe.Level
-
-import scala.jdk.CollectionConverters.*
 
 import cats.effect.*
 import cats.implicits.*

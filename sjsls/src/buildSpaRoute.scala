@@ -36,7 +36,7 @@ def buildSpaRoute(
       // Root / spaRoute
       StaticHtmlMiddleware(
         HttpRoutes.of[IO] {
-          case req @ GET -> _ =>
+          case GET -> _ =>
             vanillaTemplate(false, modules, injectPreloads, false, Some("/main.js"), None, pageBuild).map: html =>
               Response[IO]().withEntity(html)
 
@@ -45,7 +45,7 @@ def buildSpaRoute(
         zdt
       )(logger)
 
-    case Some(IndexHtmlConfig.StylesOnly(dir, styleFile)) =>
+    case Some(IndexHtmlConfig.StylesOnly(_, styleFile)) =>
       val isLess = styleFile.endsWith(".less")
       StaticHtmlMiddleware(
         HttpRoutes.of[IO] {

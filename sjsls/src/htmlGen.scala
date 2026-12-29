@@ -31,7 +31,7 @@ private def generatedIndexHtml(
 ) =
   StaticHtmlMiddleware(
     HttpRoutes.of[IO] {
-      case req @ GET -> Root =>
+      case GET -> Root =>
         logger.trace("Generated index.html") >>
           vanillaTemplate(
             injectStyles,

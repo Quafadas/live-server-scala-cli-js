@@ -29,9 +29,9 @@ def buildRunner(
 ): ResourceIO[Unit] =
   val invokeVia = buildToolInvocation.getOrElse(tool.invokedVia)
   tool match
-    case scli: ScalaCli =>
+    case _: ScalaCli =>
       buildRunnerScli(linkingTopic, workDir, outDir, invokeVia, extraBuildArgs)(logger)
-    case n: NoBuildTool =>
+    case _: NoBuildTool =>
       logger.info("No build tool specified, skipping build").toResource
   end match
 end buildRunner
