@@ -7,7 +7,7 @@
 - Hot CSS/LESS application without page reload
 - HTTP proxy server support
 - Auto-open browser on startup
-- Support for Scala CLI, Mill, and no-build-tool modes
+- Support for Scala CLI and no-build-tool modes in the CLI, and for Mill through the Mill plugin (`plugin/`)
 
 ## Build System: Mill
 
