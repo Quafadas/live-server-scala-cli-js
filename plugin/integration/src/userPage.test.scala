@@ -162,6 +162,55 @@ object UserPageTests extends TestSuite:
       }
     }
 
+    test("with clientRoutesPrefix, the assembled page works on every route under it") {
+      val assetsTempDir = os.temp.dir()
+      os.write(assetsTempDir / "index.less", "body { color: red }")
+
+      trait Site extends TestRootModule with ScalaJsWebAppModule:
+        override def scalaVersion: Simple[String] = V2.scalaVersion
+        override def scalaJSMinify = false
+        override def mvnDeps = Seq(mvn"com.raquo::laminar::${V2.laminarVersion}")
+        override def assetsDir = assetsTempDir
+      end Site
+      object relative extends Site:
+        lazy val millDiscover = Discover[this.type]
+      end relative
+      object routed extends Site:
+        override def clientRoutesPrefix = Some("/app")
+        lazy val millDiscover = Discover[this.type]
+      end routed
+      object inFolder extends Site:
+        override def clientRoutesPrefix = Some("/app")
+        override def siteBasePath = "/my-project"
+        lazy val millDiscover = Discover[this.type]
+      end inFolder
+
+      /** What comes before the file names in the page's script and LESS references. */
+      def bases(build: Site): Set[String] =
+        UnitTester(build, resourceFolder / "simple").scoped {
+          eval =>
+            val Right(site) = eval(build.assembleSite).runtimeChecked
+            val html = os.read(site.value.path / "index.html")
+            val refs = """(?:src|href)="([^":]+)"""".r.findAllMatchIn(html).map(_.group(1)).toSeq
+            if refs.size != 2 then fail(s"expected a script and a LESS file, got $refs:\n$html")
+            end if
+            refs.foreach {
+              ref =>
+                val file = ref.substring(ref.lastIndexOf('/') + 1)
+                if !os.exists(site.value.path / file) then fail(s"$ref isn't in the site")
+                end if
+            }
+            refs.map(ref => ref.substring(0, ref.lastIndexOf('/') + 1)).toSet
+        }
+
+      try
+        val found = (bases(relative), bases(routed), bases(inFolder))
+        if found != (Set("./"), Set("/"), Set("/my-project/")) then fail(s"references start with $found")
+        end if
+      finally os.remove.all(assetsTempDir)
+      end try
+    }
+
     test("fullLinkModuleSplitStyle changes only fullLinkJS") {
       object build extends TestRootModule with ScalaJsRefreshModule:
         override def scalaVersion: Simple[String] = V2.scalaVersion

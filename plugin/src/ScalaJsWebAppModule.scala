@@ -43,6 +43,17 @@ trait ScalaJsWebAppModule extends InMemoryFastLinkHashScalaJSModule with ScalaJs
     super.lcs().copy(inMemoryFiles = Some(hashedOutputFiles))
   }
 
+  /** Where the site made by [[assembleSite]] is hosted: what its page puts in front of the names of the files it loads.
+    *
+    * By default they are relative to the page (`"./"`), so the site works in any folder. With [[clientRoutesPrefix]]
+    * the page is also served on routes such as `/app/orders/42`, where a relative URL would be looked up under
+    * `/app/orders`, so it is `"/"`. For a site with client routes in a folder, such as a GitHub project page, set that
+    * folder, e.g. `"/my-project/"`.
+    */
+  def siteBasePath: Simple[String] = Task {
+    if clientRoutesPrefix().isDefined then "/" else "./"
+  }
+
   /** Assemble a static site directory from the production-style linker output.
     *
     * This task runs [[fullLinkJS]], renders an `index.html` whose module script tags point at the hashed filenames in
@@ -56,9 +67,13 @@ trait ScalaJsWebAppModule extends InMemoryFastLinkHashScalaJSModule with ScalaJs
   def assembleSite = Task {
     val report = fullLinkJS()
     val minifiedDir = report.dest.path
+    val basePath = siteBasePath().stripSuffix("/") + "/"
     val doc = userIndexHtml() match
-      case Some(page) => userPageHtml(os.read(page.path), report)
-      case None       => fullDocHtml(indexHtmlHead(), bodyHtmlFromReport(report))
+      case Some(page) => userPageHtml(os.read(page.path), report, basePath)
+      case None       =>
+        // The head is written for the dev server, which serves everything from the root
+        val head = indexHtmlHead().replace("href=\"/index.less\"", s"href=\"${basePath}index.less\"")
+        fullDocHtml(head, bodyHtmlFromReport(report, basePath))
 
     os.list(minifiedDir).foreach(f => os.copy(f, Task.dest / f.last, replaceExisting = true))
     if os.exists(assetsDir) then os.copy(assets().path, Task.dest, mergeFolders = true, replaceExisting = true)

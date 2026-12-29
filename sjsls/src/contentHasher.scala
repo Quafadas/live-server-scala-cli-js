@@ -33,7 +33,16 @@ object ContentHasher:
     digest.digest(bytes).take(8).map("%02x".format(_)).mkString
   end computeContentHash
 
-  /** Hash each JS module on its own content.
+  /** The hash for the name of a file which is served with `sourceMap` beside it, under the same name.
+    *
+    * It covers both, as hashed names are cached for good. An edit can move lines without changing the code, and then
+    * only the map changes: under the same name the browser would keep the old one, and show the wrong lines.
+    */
+  def computeContentHash(bytes: Array[Byte], sourceMap: Option[Array[Byte]]): String =
+    computeContentHash(sourceMap.fold(bytes)(bytes ++ _))
+  end computeContentHash
+
+  /** Hash each JS module on its own content, and its source map.
     *
     * Import specifiers inside the modules are left untouched (`import "./foo.js"`). The browser is pointed at the
     * hashed files by an import map instead, so a change to one module only changes that module's URL rather than
@@ -47,7 +56,7 @@ object ContentHasher:
   ): HashedOutput =
     val importMap = files.collect {
       case (name, bytes) if name.endsWith(".js") =>
-        name -> s"${hashedBaseName(name.stripSuffix(".js"))}.${computeContentHash(bytes)}.js"
+        name -> s"${hashedBaseName(name.stripSuffix(".js"))}.${computeContentHash(bytes, files.get(s"$name.map"))}.js"
     }
 
     val renamed = files.map {

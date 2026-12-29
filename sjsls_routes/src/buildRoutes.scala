@@ -86,6 +86,9 @@ end frontendExtensions
   * The rest of your backend is on the classpath too: its configuration, its classes. So only files with an extension in
   * `extensions` are served.
   *
+  * Files with a content hash in their name are cached by the browser for good. It checks for a new version of anything
+  * else, including `index.html`, before using it again.
+  *
   * @param spaPrefix
   *   \- configure the route you want the SPA to be served under
   * @param extensions
@@ -101,12 +104,13 @@ def defaultFrontendRoutes(spaPrefix: String = "ui", extensions: Set[String] = fr
     (req: Request[IO]) =>
       val file = req.uri.path.segments.lastOption.fold("")(_.decoded())
       val extension = file.drop(file.lastIndexOf('.') + 1).toLowerCase
-      if file.contains('.') && served.contains(extension) then resources(req) else OptionT.none[IO, Response[IO]]
+      if file.contains('.') && served.contains(extension) then resources(req).map(cacheHeaders(file))
+      else OptionT.none[IO, Response[IO]]
       end if
   }
   val serveIndexHtmlBelowSpaPrefix = HttpRoutes.of[IO] {
     case req @ GET -> _ =>
-      StaticFile.fromResource("index.html", req.some).getOrElseF(NotFound())
+      StaticFile.fromResource("index.html", req.some).map(cacheHeaders("index.html")).getOrElseF(NotFound())
   }
   frontendRoutes(
     Some(spaPrefix, serveIndexHtmlBelowSpaPrefix),
