@@ -9,14 +9,12 @@
 
 //./mill mill.javalib.Dependency/showUpdates
 
-import os.copy.over
 import mill.*, scalalib.*, publish.*, scalanativelib.*
 import mill.scalalib.scalafmt.ScalafmtModule
 import mill.util.*
 import mill.util.BuildInfo.millVersion
 
 import com.goyeau.mill.scalafix.ScalafixModule
-import java.text.Format
 import io.github.quafadas.millSite.SiteModule
 import mill.util.VcsVersion
 import mill.api.Task.Simple

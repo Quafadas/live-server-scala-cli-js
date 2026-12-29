@@ -182,6 +182,8 @@ This would serve the static site build with the `docJar` tool.
 C:\temp\live-server-scala-cli-js> cs launch io.github.quafadas::sjsls:@VERSION@ -- --path-to-index-html C:\\temp\\live-server-scala-cli-js\\out\\site\\live.dest\\site --build-tool none --browse-on-open-at /docs/index.html
 ```
 
+If your build tool writes the JS to a different directory than the page, add `--out-dir path/to/its/output`. The page is refreshed when something in either directory changes.
+
 You need to include this javascript script tag in the body html - otherwise no page refresh.
 
 ```html

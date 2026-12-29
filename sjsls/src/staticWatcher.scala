@@ -116,32 +116,56 @@ private def fileWatcher(
 )(logger: Scribe[IO]): ResourceIO[Unit] =
   linkingTopic
     .subscribe(10)
-    .evalTap {
+    .evalMap {
       _ =>
-        logger.debug("[fileWatcher] linkingTopic fired — updating hash map then publishing to refreshTopic") >>
-          (inMemoryFiles match
-            case Some(files) =>
-              logger.debug("[fileWatcher] Rebuilding in-memory content-hashed files from disk") >>
-                ContentHasher
-                  .buildInMemoryHashedFiles(stringPath)(logger)
-                  .flatMap {
-                    hashed =>
-                      // Add the new files before dropping stale ones, so requests never see an empty map
-                      IO {
-                        files.putAll(hashed.files.asJava)
-                        files.keySet.retainAll(hashed.files.keySet.asJava)
-                      } >> mr.set(hashed.importMap)
-                  }
-            case None =>
-              updateMapRef(stringPath, mr)(logger)) >>
-          logger.debug("[fileWatcher] hash map updated — publishing to refreshTopic") >>
-          refreshTopic.publish1(())
+        val update =
+          logger.debug("[fileWatcher] linkingTopic fired — updating hash map then publishing to refreshTopic") >>
+            (inMemoryFiles match
+              case Some(files) =>
+                logger.debug("[fileWatcher] Rebuilding in-memory content-hashed files from disk") >>
+                  ContentHasher
+                    .buildInMemoryHashedFiles(stringPath)(logger)
+                    .flatMap {
+                      hashed =>
+                        // Add the new files before dropping stale ones, so requests never see an empty map
+                        IO {
+                          files.putAll(hashed.files.asJava)
+                          files.keySet.retainAll(hashed.files.keySet.asJava)
+                        } >> mr.set(hashed.importMap)
+                    }
+              case None =>
+                updateMapRef(stringPath, mr)(logger)) >>
+            logger.debug("[fileWatcher] hash map updated — publishing to refreshTopic") >>
+            refreshTopic.publish1(()).void
+        // The build tool can still be moving files around. Carry on: an error here would end the stream, and with it live
+        // reload for the rest of the session.
+        update.handleErrorWith(
+          e =>
+            logger.error(s"[fileWatcher] couldn't read the build output in $stringPath, waiting for the next build: $e")
+        )
     }
     .compile
     .drain
     .background
     .void
 end fileWatcher
+
+/** Publishes to `linkingTopic` when something else has built the app into `outDir`. A build writes many files, so this
+  * waits until they have stopped changing.
+  */
+private[sjsls] def outDirWatcher(outDir: Path, linkingTopic: Topic[IO, Unit])(logger: Scribe[IO]): ResourceIO[Unit] =
+  Watcher
+    .default[IO]
+    .evalTap(_.watch(outDir.toNioPath))
+    .flatMap(
+      _.events(100.millis)
+        .debounce(300.millis)
+        .evalMap(e => logger.debug(s"[outDirWatcher] build output changed: $e") >> linkingTopic.publish1(()))
+        .compile
+        .drain
+        .background
+        .void
+    )
 
 def updateMapRefFromMemory(
     files: ConcurrentHashMap[String, Array[Byte]],

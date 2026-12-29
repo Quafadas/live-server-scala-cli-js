@@ -97,7 +97,7 @@ object RebuildTests extends TestSuite:
             end if
             secondMap
               .values
-              .map(_.stripPrefix("./"))
+              .map(_.stripPrefix("/"))
               .foreach {
                 target =>
                   if !served.contains(target) then
@@ -114,6 +114,55 @@ object RebuildTests extends TestSuite:
             unsubscribe.unsafeRunSync()
           end try
       }
+    }
+
+    test("editing index.html or an asset refreshes the page, editing a stylesheet doesn't") {
+      val assetsTempDir = os.temp.dir()
+      os.write(assetsTempDir / "index.html", "<html><head><title>one</title></head><body></body></html>")
+      os.write(assetsTempDir / "data.json", "1")
+      os.write(assetsTempDir / "style.css", "body {}")
+
+      object build extends TestRootModule with ScalaJsWebAppModule:
+        override def scalaVersion: Simple[String] = V2.scalaVersion
+        override def mvnDeps = Seq(mvn"com.raquo::laminar::${V2.laminarVersion}")
+        override def assetsDir = assetsTempDir
+        lazy val millDiscover = Discover[this.type]
+      end build
+
+      try
+        UnitTester(build, resourceFolder / "simple").scoped {
+          eval =>
+            val Right(_) = eval(build.siteGen).runtimeChecked
+            val (events, unsubscribe) = build.updateServer.subscribeAwaitUnbounded.allocated.unsafeRunSync()
+            val refreshes = new AtomicInteger(0)
+            val stopCounting = events.evalMap(_ => IO(refreshes.incrementAndGet())).compile.drain.unsafeRunCancelable()
+
+            /** How many page refreshes building the site again sends. */
+            def refreshesAfter(edit: => Unit): Int =
+              val before = refreshes.get()
+              edit
+              val Right(_) = eval(build.siteGen).runtimeChecked
+              Thread.sleep(500)
+              refreshes.get() - before
+            end refreshesAfter
+
+            try
+              val none = refreshesAfter(())
+              val css = refreshesAfter(os.write.over(assetsTempDir / "style.css", "body { color: red }"))
+              val page = refreshesAfter(
+                os.write.over(assetsTempDir / "index.html", "<html><head><title>two</title></head><body></body></html>")
+              )
+              val asset = refreshesAfter(os.write.over(assetsTempDir / "data.json", "2"))
+              if (none, css, page, asset) != (0, 0, 1, 1) then
+                fail(s"refreshes after no edit: $none, stylesheet: $css, index.html: $page, other asset: $asset")
+              end if
+            finally
+              stopCounting()
+              unsubscribe.unsafeRunSync()
+            end try
+        }
+      finally os.remove.all(assetsTempDir)
+      end try
     }
 
     test("assembleSite reflects a source edit") {

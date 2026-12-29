@@ -43,6 +43,11 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
   /** Set by [[pulseOnRefresh]] when there is a new link, and cleared by [[siteGen]] once it has told browsers. */
   private lazy val refreshPending = new java.util.concurrent.atomic.AtomicBoolean(false)
 
+  /** The files in the site [[siteGen]] last told browsers about, apart from the styles, which are refreshed on their
+    * own.
+    */
+  private lazy val lastSite = new java.util.concurrent.atomic.AtomicReference(Map.empty[os.SubPath, Int])
+
   override def moduleKind: Simple[ModuleKind] = ModuleKind.ESModule
 
   /** Render the `<head>` section used by generated HTML.
@@ -129,7 +134,8 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
 
   /** Development HTML body built from the current `fastLinkJS` report, including the refresh client script. */
   def indexHtmlBody = Task {
-    bodyHtmlFromReport(fastLinkJS(), includeRefresh = true)
+    // From the root, as the same page is served on every client route: "./main.js" on "/app/orders/42" isn't "/main.js"
+    bodyHtmlFromReport(fastLinkJS(), basePath = "/", includeRefresh = true)
   }
 
   /** Browser-side SSE client used by generated development HTML.
@@ -181,7 +187,7 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
     */
   def indexHtml = Task {
     val doc = userIndexHtml() match
-      case Some(page) => userPageHtml(os.read(page.path), fastLinkJS(), includeRefresh = true)
+      case Some(page) => userPageHtml(os.read(page.path), fastLinkJS(), basePath = "/", includeRefresh = true)
       case None       => fullDocHtml(indexHtmlHead(), indexHtmlBody())
     os.write.over(Task.dest / "index.html", doc)
     PathRef(Task.dest / "index.html")
@@ -267,8 +273,9 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
     * This task writes `index.html`, copies assets when available, publishes CSS/LESS asset refresh events, and returns
     * a tuple of `(siteDir, jsOutputDir)` for consumption by [[lcs]].
     *
-    * A page refresh is published only after the site is written, as this directory is what the server serves
-    * `index.html` from. Mill clears it before this task runs, so refreshing any earlier can reload a missing page.
+    * A page refresh is published when there is a new link, or when `index.html` or an asset other than a style changed.
+    * It is published only after the site is written, as this directory is what the server serves `index.html` from.
+    * Mill clears it before this task runs, so refreshing any earlier can reload a missing page.
     */
   def siteGen = Task {
     val linkReport = pulseOnRefresh()
@@ -288,7 +295,13 @@ trait ScalaJsRefreshModule extends SjslsScalaJSConfigModule:
     end if
     // After the assets, so the page wins over an `index.html` among them
     os.copy.over(indexHtml().path, Task.dest / "index.html")
-    if refreshPending.getAndSet(false) then
+    val site = os
+      .walk(Task.dest)
+      .filter(p => os.isFile(p) && p.ext != "css" && p.ext != "less")
+      .map(p => p.subRelativeTo(Task.dest) -> java.util.Arrays.hashCode(os.read.bytes(p)))
+      .toMap
+    val siteChanged = lastSite.getAndSet(site) != site
+    if refreshPending.getAndSet(false) || siteChanged then
       Task.log.debug("publish update")
       updateServer.publish1(()).unsafeRunSync()
     end if
